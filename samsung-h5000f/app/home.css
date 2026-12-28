@@ -733,8 +733,9 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 
 /* H5000F • Controles para sala, escala de projeto 1920 × 1080 + Otimização GPU 60 FPS */
 #home, #drawer { contain:layout style; -webkit-backface-visibility:hidden; backface-visibility:hidden; }
+#top, #platter { contain:layout style paint; }
 #tiles, #cards { will-change:transform; -webkit-backface-visibility:hidden; backface-visibility:hidden; }
-.tile { contain:layout style; -webkit-backface-visibility:hidden; backface-visibility:hidden; }
+.tile { contain:layout style paint; -webkit-backface-visibility:hidden; backface-visibility:hidden; }
 #title {font-size:64px; top:60px; max-width:1260px; overflow:hidden; text-overflow:ellipsis}
 #platter {pointer-events:none}
 .tile.barTools {background:linear-gradient(142deg,#30455d,#142032);display:flex;flex-flow:column;align-items:center;justify-content:center;line-height:1.1;font-weight:600}
@@ -816,11 +817,26 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 #saver.native-fs, #ambient.native-fs, #eco {
   position:fixed; left:0; top:0; width:100%; height:100%; overflow:hidden;
 }
-#saver.native-fs { z-index:40; background:#000; }
-#ambient.native-fs { z-index:40; background:#050506; }
+#saver.native-fs { z-index:40; background:#000; contain:strict; }
+#ambient.native-fs { z-index:40; background:#050506; contain:strict; }
+#saver.native-fs .saver-dim, #ambient.native-fs .saver-dim {
+  position:absolute; left:0; top:0; width:100%; height:100%; z-index:25;
+  background:#000; opacity:0; pointer-events:none;
+  -webkit-transition:opacity .16s ease !important; transition:opacity .16s ease !important;
+}
+#saver.native-fs .saver-hud, #ambient.native-fs .saver-hud {
+  position:absolute; left:50%; top:6vh; z-index:30;
+  -webkit-transform:translateX(-50%); transform:translateX(-50%);
+  padding:1.4vh 3.4vh; border-radius:999px;
+  background:rgba(10,16,28,.86); border:1.5px solid rgba(255,255,255,.26);
+  color:#fff; font-size:2.6vh; font-weight:600; white-space:nowrap;
+  opacity:0; pointer-events:none;
+  -webkit-transition:opacity .22s ease !important; transition:opacity .22s ease !important;
+}
+#saver.native-fs .saver-hud.show, #ambient.native-fs .saver-hud.show { opacity:1; }
 #saver.native-fs .slide {
   position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; visibility:hidden; background:#000;
-  will-change:opacity; -webkit-backface-visibility:hidden; backface-visibility:hidden;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden;
   -webkit-transition:opacity .85s ease, visibility 0s .85s !important;
   transition:opacity .85s ease, visibility 0s .85s !important;
 }
@@ -845,7 +861,7 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 #saver.native-fs.pos-tl .shade, #saver.native-fs.pos-tr .shade {
   bottom:auto; top:0; background:linear-gradient(rgba(0,0,0,.52), rgba(0,0,0,0));
 }
-#saver.native-fs.clk-none .shade, #saver.native-fs.no-clock .shade, #saver.native-fs.pos-center .shade { display:none; }
+#saver.native-fs.clk-none .shade, #saver.native-fs.no-clock .shade, #saver.native-fs.pos-center .shade, #saver.native-fs.pos-cl .shade, #saver.native-fs.pos-cr .shade { display:none; }
 
 /* Customizable Standby Clock */
 #saver.native-fs .clock {
@@ -917,9 +933,11 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 #saver.native-fs.pos-br .clock { left:auto; right:4.5vw; bottom:6vh; text-align:right; align-items:flex-end; }
 #saver.native-fs.pos-tl .clock { left:4.5vw; top:6vh; bottom:auto; text-align:left; align-items:flex-start; }
 #saver.native-fs.pos-tr .clock { left:auto; right:4.5vw; top:6vh; bottom:auto; text-align:right; align-items:flex-end; }
+#saver.native-fs.pos-cl .clock { left:4.5vw; top:50%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); text-align:left; align-items:flex-start; }
+#saver.native-fs.pos-cr .clock { left:auto; right:4.5vw; top:50%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); text-align:right; align-items:flex-end; }
 #saver.native-fs.pos-center .clock { left:50%; top:50%; bottom:auto; -webkit-transform:translate(-50%,-50%); transform:translate(-50%,-50%); text-align:center; align-items:center; }
-#saver.native-fs.pos-br .clock .date, #saver.native-fs.pos-tr .clock .date,
-#saver.native-fs.pos-br .clock .title, #saver.native-fs.pos-tr .clock .title { padding-left:0; padding-right:.14em; }
+#saver.native-fs.pos-br .clock .date, #saver.native-fs.pos-tr .clock .date, #saver.native-fs.pos-cr .clock .date,
+#saver.native-fs.pos-br .clock .title, #saver.native-fs.pos-tr .clock .title, #saver.native-fs.pos-cr .clock .title { padding-left:0; padding-right:.14em; }
 #saver.native-fs.pos-center .clock .date, #saver.native-fs.pos-center .clock .title { padding-left:0; padding-right:0; }
 #saver.native-fs.pos-center .clock .time { text-indent:0; }
 
@@ -944,10 +962,10 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 #ambient.native-fs.sz-xxl .clock { font-size:25.5vh; }
 #ambient.native-fs.no-date .date { display:none; }
 
-/* Power-Saving Eco Mode Overlay (after 10 min idle) */
+/* Power-Saving Eco Mode Overlay (after 10 min idle: pure black + ultra-dim HH:MM updated 1x/min) */
 #eco {
   z-index:60; background:#000000; opacity:0; visibility:hidden; pointer-events:none;
-  display:flex; align-items:center; justify-content:center;
+  display:flex; align-items:center; justify-content:center; contain:strict;
   -webkit-transition:opacity 1.2s ease, visibility 0s 1.2s !important;
   transition:opacity 1.2s ease, visibility 0s 1.2s !important;
 }
@@ -955,8 +973,16 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
   opacity:1; visibility:visible; pointer-events:auto;
   -webkit-transition-delay:0s !important; transition-delay:0s !important;
 }
+#ecoShift {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  -webkit-transition:-webkit-transform 2s ease !important; transition:transform 2s ease !important;
+}
+#ecoClock {
+  font-size:15vh; font-weight:200; line-height:1; letter-spacing:-.02em;
+  font-variant-numeric:tabular-nums; color:rgba(255,255,255,.16);
+}
 #ecoMsg {
-  font-size:2.6vh; font-weight:500; color:rgba(255,255,255,.52); text-align:center;
+  margin-top:2.2vh; font-size:2.3vh; font-weight:500; color:rgba(255,255,255,.26); text-align:center;
   -webkit-transition:opacity 1.5s ease !important; transition:opacity 1.5s ease !important;
 }
 #ecoMsg.fade { opacity:0; }
@@ -970,7 +996,7 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 #homeBg.on { display:block; }
 #homeBg .hb-slide {
   position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; visibility:hidden;
-  will-change:opacity; -webkit-backface-visibility:hidden; backface-visibility:hidden;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden;
   -webkit-transition:opacity .95s ease, visibility 0s .95s !important;
   transition:opacity .95s ease, visibility 0s .95s !important;
 }
@@ -1011,7 +1037,7 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 /* Customizable Home / Desktop Clock (#clock inside #top, 1920x1080 stage) */
 .no-picks #clock.hc-custom {
   display:inline-flex !important; flex-direction:column; align-items:flex-start;
-  width:auto; white-space:nowrap; border-radius:38px; padding:0;
+  width:auto; white-space:nowrap; border-radius:38px; padding:0; contain:layout style paint;
   left:76px; right:auto; top:270px; bottom:auto; -webkit-transform:none; transform:none; text-align:left;
 }
 .no-picks #clock.hc-custom.hc-hide { display:none !important; }
@@ -1083,13 +1109,15 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 #clock.hc-custom.hc-dsz-xxl .date { font-size:76px; }
 
 /* Home Clock Positions (collision-free with top-right buttons and bottom shelf) */
-#clock.hc-custom.hc-pos-tl { left:76px; top:82px; align-items:flex-start; text-align:left; }
-#clock.hc-custom.hc-pos-tc { left:50%; top:82px; -webkit-transform:translateX(-50%); transform:translateX(-50%); align-items:center; text-align:center; }
-#clock.hc-custom.hc-pos-ml { left:76px; top:250px; align-items:flex-start; text-align:left; }
-#clock.hc-custom.hc-pos-center { left:50%; top:390px; -webkit-transform:translate(-50%,-50%); transform:translate(-50%,-50%); align-items:center; text-align:center; }
-#clock.hc-custom.hc-pos-mr { left:auto; right:80px; top:250px; align-items:flex-end; text-align:right; }
-#clock.hc-custom.hc-pos-bl { left:76px; top:455px; align-items:flex-start; text-align:left; }
-#clock.hc-custom.hc-pos-br { left:auto; right:80px; top:455px; align-items:flex-end; text-align:right; }
-#clock.hc-custom.hc-pos-mr .date, #clock.hc-custom.hc-pos-br .date { padding-left:0; padding-right:.14em; }
+.no-picks #clock.hc-custom.hc-pos-tl { left:76px; right:auto; top:82px; bottom:auto; -webkit-transform:none; transform:none; align-items:flex-start; text-align:left; }
+.no-picks #clock.hc-custom.hc-pos-tc { left:50%; right:auto; top:82px; bottom:auto; -webkit-transform:translateX(-50%); transform:translateX(-50%); align-items:center; text-align:center; }
+.no-picks #clock.hc-custom.hc-pos-ml { left:76px; right:auto; top:34%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); align-items:flex-start; text-align:left; }
+.no-picks #clock.hc-custom.hc-pos-mr { left:auto; right:80px; top:34%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); align-items:flex-end; text-align:right; }
+.no-picks #clock.hc-custom.hc-pos-cl { left:76px; right:auto; top:50%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); align-items:flex-start; text-align:left; }
+.no-picks #clock.hc-custom.hc-pos-center { left:50%; right:auto; top:50%; bottom:auto; -webkit-transform:translate(-50%,-50%); transform:translate(-50%,-50%); align-items:center; text-align:center; }
+.no-picks #clock.hc-custom.hc-pos-cr { left:auto; right:80px; top:50%; bottom:auto; -webkit-transform:translateY(-50%); transform:translateY(-50%); align-items:flex-end; text-align:right; }
+.no-picks #clock.hc-custom.hc-pos-bl { left:76px; right:auto; top:auto; bottom:292px; -webkit-transform:none; transform:none; align-items:flex-start; text-align:left; }
+.no-picks #clock.hc-custom.hc-pos-br { left:auto; right:80px; top:auto; bottom:292px; -webkit-transform:none; transform:none; align-items:flex-end; text-align:right; }
+#clock.hc-custom.hc-pos-mr .date, #clock.hc-custom.hc-pos-cr .date, #clock.hc-custom.hc-pos-br .date { padding-left:0; padding-right:.14em; }
 #clock.hc-custom.hc-pos-tc .date, #clock.hc-custom.hc-pos-center .date { padding-left:0; padding-right:0; }
 #clock.hc-custom.hc-pos-tc .time, #clock.hc-custom.hc-pos-center .time { text-indent:0; }

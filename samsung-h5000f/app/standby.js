@@ -28,6 +28,8 @@ window.StandbyMgr = (function () {
     intervalSec: 15,
     mediaDurationSec: 180,
     ecoMin: 10,
+    powerOffMin: 20,
+    saverBrightness: 100,
     showClock: true,
     clockStyle: 'glass',
     clockFont: 'modern',
@@ -68,6 +70,7 @@ window.StandbyMgr = (function () {
   var localDirty = false;
   var hasLocalPrefs = false;
   var lastTrigger = 0;
+  var tvPaired = false;
   var dbRef = null;
   var listeners = [];
   var triggerCb = null;
@@ -94,12 +97,14 @@ window.StandbyMgr = (function () {
     if (typeof obj.intervalSec === 'number' && obj.intervalSec >= 4) prefs.intervalSec = obj.intervalSec;
     if (typeof obj.mediaDurationSec === 'number' && obj.mediaDurationSec >= 0) prefs.mediaDurationSec = obj.mediaDurationSec;
     if (typeof obj.ecoMin === 'number' && obj.ecoMin >= 0) prefs.ecoMin = obj.ecoMin;
+    if (typeof obj.powerOffMin === 'number' && obj.powerOffMin >= 0) prefs.powerOffMin = obj.powerOffMin;
+    if (typeof obj.saverBrightness === 'number' && obj.saverBrightness >= 10 && obj.saverBrightness <= 100) prefs.saverBrightness = Math.round(obj.saverBrightness);
     if (typeof obj.showClock === 'boolean') prefs.showClock = obj.showClock;
     if (/^(glass|dark|none|outline|pill|neon)$/.test(obj.clockStyle)) prefs.clockStyle = obj.clockStyle;
     if (/^(modern|serif|mono|bold|thin|round)$/.test(obj.clockFont)) prefs.clockFont = obj.clockFont;
     if (typeof obj.clockBold === 'boolean') prefs.clockBold = obj.clockBold;
     if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.clockSize)) prefs.clockSize = obj.clockSize;
-    if (/^(bl|br|tl|tr|center)$/.test(obj.clockPos)) prefs.clockPos = obj.clockPos;
+    if (/^(bl|br|cl|cr|tl|tr|center)$/.test(obj.clockPos)) prefs.clockPos = obj.clockPos;
     if (obj.clockColor !== undefined) prefs.clockColor = normHex(obj.clockColor, prefs.clockColor);
     if (typeof obj.clockStroke === 'number' && obj.clockStroke >= 0 && obj.clockStroke <= 10) prefs.clockStroke = obj.clockStroke;
     if (obj.clockStrokeColor !== undefined) prefs.clockStrokeColor = normHex(obj.clockStrokeColor, prefs.clockStrokeColor);
@@ -115,7 +120,7 @@ window.StandbyMgr = (function () {
     if (/^(modern|serif|mono|bold|thin|round)$/.test(obj.hcFont)) prefs.hcFont = obj.hcFont;
     if (typeof obj.hcBold === 'boolean') prefs.hcBold = obj.hcBold;
     if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.hcSize)) prefs.hcSize = obj.hcSize;
-    if (/^(tl|tc|ml|center|mr|bl|br)$/.test(obj.hcPos)) prefs.hcPos = obj.hcPos;
+    if (/^(tl|tc|ml|mr|cl|center|cr|bl|br)$/.test(obj.hcPos)) prefs.hcPos = obj.hcPos;
     if (obj.hcColor !== undefined) prefs.hcColor = obj.hcColor === 'auto' ? 'auto' : normHex(obj.hcColor, prefs.hcColor);
     if (typeof obj.hcStroke === 'number' && obj.hcStroke >= 0 && obj.hcStroke <= 10) prefs.hcStroke = obj.hcStroke;
     if (obj.hcStrokeColor !== undefined) prefs.hcStrokeColor = normHex(obj.hcStrokeColor, prefs.hcStrokeColor);
@@ -304,6 +309,9 @@ window.StandbyMgr = (function () {
       }
       var wasOnline = online;
       online = true;
+      var wasPaired = tvPaired;
+      tvPaired = !!man.tvPaired;
+      if (wasPaired !== tvPaired) notify();
 
       // Restore TV prefs automatically ONLY if TV localStorage was wiped (e.g. after reinstall)
       try {
@@ -452,6 +460,50 @@ window.StandbyMgr = (function () {
     ecoMin: function () { return prefs.ecoMin; },
     setEcoMin: function (m) { prefs.ecoMin = m; savePrefs(); },
     ecoMs: function () { return prefs.ecoMin > 0 ? prefs.ecoMin * 60000 : 0; },
+    powerOffMin: function () { return prefs.powerOffMin; },
+    setPowerOffMin: function (m) { prefs.powerOffMin = m; savePrefs(); },
+    powerOffMs: function () { return prefs.powerOffMin > 0 ? prefs.powerOffMin * 60000 : 0; },
+    saverBrightness: function () { return prefs.saverBrightness; },
+    setSaverBrightness: function (v) {
+      var n = Math.max(10, Math.min(100, Math.round(v)));
+      if (n !== prefs.saverBrightness) { prefs.saverBrightness = n; savePrefs(); }
+    },
+    isTvPaired: function () { return tvPaired; },
+    pairTv: function (done) {
+      if (!online) { if (done) done(false, 'Servidor do PC offline'); return; }
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/tv-pair', true);
+        x.timeout = 28000;
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          if (r && r.ok) { tvPaired = true; notify(); }
+          if (done) done(!!(r && r.ok), (r && r.error) || '');
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false, 'tempo esgotado'); } };
+        x.send('{}');
+      } catch (e) { if (done) done(false, 'erro'); }
+    },
+    requestTvPowerOff: function (done) {
+      if (!online) { if (done) done(false); return; }
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/tv-power-off', true);
+        x.timeout = 10000;
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          if (done) done(!!(r && r.ok));
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+        x.send('{}');
+      } catch (e) { if (done) done(false); }
+    },
     showClock: function () { return prefs.showClock !== false; },
     setShowClock: function (on) { prefs.showClock = !!on; savePrefs(); },
     clockStyle: function () { return prefs.clockStyle; },
@@ -463,7 +515,7 @@ window.StandbyMgr = (function () {
     clockSize: function () { return prefs.clockSize; },
     setClockSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.clockSize = v; savePrefs(); } },
     clockPos: function () { return prefs.clockPos; },
-    setClockPos: function (v) { if (/^(bl|br|tl|tr|center)$/.test(v)) { prefs.clockPos = v; savePrefs(); } },
+    setClockPos: function (v) { if (/^(bl|br|cl|cr|tl|tr|center)$/.test(v)) { prefs.clockPos = v; savePrefs(); } },
     clockColor: function () { return prefs.clockColor; },
     setClockColor: function (v) { prefs.clockColor = normHex(v, prefs.clockColor); savePrefs(); },
     clockStroke: function () { return prefs.clockStroke; },
@@ -495,7 +547,7 @@ window.StandbyMgr = (function () {
     hcSize: function () { return prefs.hcSize; },
     setHcSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.hcSize = v; savePrefs(); } },
     hcPos: function () { return prefs.hcPos; },
-    setHcPos: function (v) { if (/^(tl|tc|ml|center|mr|bl|br)$/.test(v)) { prefs.hcPos = v; savePrefs(); } },
+    setHcPos: function (v) { if (/^(tl|tc|ml|mr|cl|center|cr|bl|br)$/.test(v)) { prefs.hcPos = v; savePrefs(); } },
     hcColor: function () { return prefs.hcColor; },
     setHcColor: function (v) { prefs.hcColor = v === 'auto' ? 'auto' : normHex(v, prefs.hcColor); savePrefs(); },
     hcStroke: function () { return prefs.hcStroke; },

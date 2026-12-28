@@ -836,6 +836,7 @@ var TV = (function () {
     back.asking = false;
     back.wasUp = null;
     back.homeAsking = false;
+    back.skipVis = false;
 
     /*
      * One question, and the confirmation right behind it. A hidden page's timers are held to once a second (Chromium
@@ -846,7 +847,7 @@ var TV = (function () {
      * back. Still two readings, so one stray "not visible" in the middle of a film doesn't bring it over.
      */
     function ask() {
-      if (!back.timer || back.asking) return;
+      if (!back.timer || back.asking || back.skipVis) return;
       // It never showed (50 questions): the server is left alone. Smart Hub's view is still watched, if it can be.
       if (!back.seen && back.asks >= 50) { if (back.wasUp === null) stopWatch(); return; }
       back.asks++;
@@ -854,7 +855,7 @@ var TV = (function () {
       visible(back.ids, function (on) {
         back.asking = false;
         if (!back.timer) return;
-        if (on === null) { stopWatch(); return; }   // the server doesn't know it: left alone
+        if (on === null) { back.skipVis = true; return; }   // the server doesn't know it: left alone
         if (on === true) { back.seen = true; back.gone = 0; return; }
         if (on === false && back.seen && document.hidden) {
           if (++back.gone >= 2) { stopWatch(); comeBack(); return; }
@@ -982,7 +983,7 @@ var TV = (function () {
     launch: function (id, params, done) {
       if (samsung) {
         stopWatch();
-        if (id.indexOf('source:') === 0) samsungSource(id, done);
+        if (id.indexOf('source:') === 0) samsungSource(id, function (ok) { if (ok) watchBack(SAMSUNG_VIEWER); if (done) done(ok); });
         else {
           var opened = function (ok, front) { if (ok) watchBack(front || id); if (done) done(ok); };
           var title = params && params.link && titleTarget(params.service, params.link), hbbtv = title ? '' : hbbtvLink(id);
@@ -1041,7 +1042,7 @@ var TV = (function () {
 
     /** The TV's own settings; done(ok). */
     settings: function (done) {
-      if (samsung) samsungSettings(done);
+      if (samsung) samsungSettings(function (ok) { if (ok) watchBack(SAMSUNG_MENU); if (done) done(ok); });
       else this.launch('com.palm.app.settings', null, done);
     },
 

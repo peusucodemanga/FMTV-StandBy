@@ -553,8 +553,10 @@
     updateFocus();toast(idx>=0?'Removido dos salvos':'Salvo no início das sugestões');
   }
 
-  // MARK: - Samsung Native Power/ScreenSaver API & Eco Mode (10 min idle)
-  var ecoOn = false, ecoFadeTimer = 0, clockSecTimer = 0, homeSecTimer = 0;
+  // MARK: - Samsung Native Power/ScreenSaver API, Eco Mode (10 min) & Auto Power-Off (20 min)
+  var ecoOn = false, ecoFadeTimer = 0, ecoClockTimer = 0, clockSecTimer = 0, homeSecTimer = 0;
+  var powerOffSent = false, lastAppsLoadAt = 0;
+  var saverHudTimer = 0, saverStepFn = null;
 
   function setTVScreenSaver(allow) {
     try {
@@ -567,13 +569,120 @@
     } catch (e) {}
   }
 
+  function tryHardwareDim(minDim) {
+    try {
+      if (window.tizen && window.tizen.power && window.tizen.power.setScreenBrightness) {
+        if (minDim) window.tizen.power.setScreenBrightness(0);
+        else if (window.tizen.power.restoreScreenBrightness) window.tizen.power.restoreScreenBrightness();
+      }
+    } catch (e) {}
+  }
+
+  function triggerTvPowerOff() {
+    if (powerOffSent) return;
+    powerOffSent = true;
+    var msg = $('ecoMsg');
+    if (msg) {
+      msg.textContent = 'Desligando a TV…';
+      setClass(msg, 'fade', false);
+    }
+    if (window.StandbyMgr && window.StandbyMgr.requestTvPowerOff) {
+      window.StandbyMgr.requestTvPowerOff(function (ok) {
+        if (!ok && ecoOn && $('ecoMsg')) {
+          $('ecoMsg').textContent = 'Economia máxima · Pareie a TV em Configurações para auto-desligar';
+          setClass($('ecoMsg'), 'fade', false);
+        }
+      });
+    }
+    try {
+      if (window.tizen && window.tizen.power && window.tizen.power.turnScreenOff) {
+        window.tizen.power.turnScreenOff();
+      }
+    } catch (e) {}
+  }
+
   function stopSaverVideos() {
     clearInterval(clockSecTimer);
     clockSecTimer = 0;
+    clearTimeout(saverHudTimer);
+    saverHudTimer = 0;
+    saverStepFn = null;
     var vids = $('saver') ? $('saver').querySelectorAll('video') : [];
     for (var i = 0; i < vids.length; i++) {
       try { vids[i].pause(); vids[i].removeAttribute('src'); vids[i].load(); } catch (e) {}
     }
+  }
+
+  function applySaverBrightness() {
+    var b = window.StandbyMgr ? window.StandbyMgr.saverBrightness() : 100;
+    var dimOp = ((100 - Math.max(10, Math.min(100, b))) / 100).toFixed(2);
+    var sDim = $('saver') ? $('saver').querySelector('.saver-dim') : null;
+    var aDim = $('ambient') ? $('ambient').querySelector('.saver-dim') : null;
+    if (sDim) sDim.style.opacity = dimOp;
+    if (aDim) aDim.style.opacity = dimOp;
+  }
+
+  function showSaverHud(text) {
+    var host = saverOn ? $('saver') : ambientOn ? $('ambient') : null;
+    if (!host) return;
+    var hud = host.querySelector('.saver-hud');
+    if (!hud) return;
+    hud.textContent = text;
+    setClass(hud, 'show', true);
+    clearTimeout(saverHudTimer);
+    saverHudTimer = setTimeout(function () { setClass(hud, 'show', false); }, 1800);
+  }
+
+  function adjustSaverBrightness(delta) {
+    if (!window.StandbyMgr) return;
+    var next = Math.max(10, Math.min(100, window.StandbyMgr.saverBrightness() + delta));
+    window.StandbyMgr.setSaverBrightness(next);
+    applySaverBrightness();
+    showSaverHud('☀ Brilho ' + next + '%');
+  }
+
+  function handleStandbyKey(k) {
+    if (ecoOn) return false;
+    if (!saverOn && !ambientOn) return false;
+    if (k === TV.keys.left) {
+      idleAt = Date.now();
+      powerOffSent = false;
+      adjustSaverBrightness(-10);
+      return true;
+    }
+    if (k === TV.keys.right) {
+      idleAt = Date.now();
+      powerOffSent = false;
+      adjustSaverBrightness(10);
+      return true;
+    }
+    if (saverOn && (k === TV.keys.up || k === TV.keys.down)) {
+      idleAt = Date.now();
+      powerOffSent = false;
+      if (saverStepFn) saverStepFn(k === TV.keys.up ? -1 : 1);
+      return true;
+    }
+    return false;
+  }
+
+  function tickEcoClock() {
+    clearTimeout(ecoClockTimer);
+    ecoClockTimer = 0;
+    if (!ecoOn) return;
+    var d = new Date();
+    var clk = $('ecoClock');
+    if (clk) clk.textContent = formatDate('format|h:mm', d.getTime());
+    var sh = $('ecoShift');
+    if (sh) {
+      var m = d.getHours() * 60 + d.getMinutes();
+      var dx = Math.round(36 * Math.sin(m * 0.45));
+      var dy = Math.round(22 * Math.cos(m * 0.35));
+      sh.style.webkitTransform = sh.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    }
+    // Strictly 1 update per minute: zero wasted timers or repaints in Eco Mode!
+    var msToNextMin = (60 - d.getSeconds()) * 1000 - d.getMilliseconds() + 250;
+    if (msToNextMin < 1000) msToNextMin = 60000;
+    ecoClockTimer = setTimeout(tickEcoClock, msToNextMin);
   }
 
   function enterEcoMode() {
@@ -588,20 +697,29 @@
     hideAmbient();
     updateFPS();
     var eco = $('eco'), msg = $('ecoMsg');
-    if (msg) setClass(msg, 'fade', false);
+    if (msg) {
+      msg.textContent = 'Modo Economia de Energia · Pressione qualquer tecla para voltar';
+      setClass(msg, 'fade', false);
+    }
     if (eco) setClass(eco, 'on', true);
+    tickEcoClock();
     clearTimeout(ecoFadeTimer);
     ecoFadeTimer = setTimeout(function () {
       if (ecoOn && $('ecoMsg')) setClass($('ecoMsg'), 'fade', true);
     }, 5000);
+    tryHardwareDim(true);
     setTVScreenSaver(true);
   }
 
   function exitEcoMode() {
     if (!ecoOn) return;
     ecoOn = false;
+    powerOffSent = false;
     clearTimeout(ecoFadeTimer);
+    clearTimeout(ecoClockTimer);
+    ecoClockTimer = 0;
     if ($('eco')) setClass($('eco'), 'on', false);
+    tryHardwareDim(false);
     setTVScreenSaver(false);
     idleAt = Date.now();
     updateHomeBg(false);
@@ -664,7 +782,8 @@
       : v === 'ml' ? 'Médio-grande' : v === 'large' ? 'Grande' : v === 'xlarge' ? 'Gigante' : v === 'xxl' ? 'Mega' : 'Médio';
   }
   function clockPosLabel(v) {
-    return v === 'br' ? 'Inferior direito' : v === 'tl' ? 'Superior esquerdo' : v === 'tr' ? 'Superior direito' : v === 'center' ? 'Centro' : 'Inferior esquerdo';
+    return v === 'br' ? 'Inferior direito' : v === 'cl' ? 'Centro esquerdo' : v === 'cr' ? 'Centro direito'
+      : v === 'tl' ? 'Superior esquerdo' : v === 'tr' ? 'Superior direito' : v === 'center' ? 'Centro' : 'Inferior esquerdo';
   }
   function clockStrokeLabel(v) {
     return !v ? 'Sem contorno' : v <= 1 ? 'Fino (1 px)' : v <= 2 ? 'Médio (2 px)' : v <= 4 ? 'Grosso (4 px)' : 'Extra grosso (6 px)';
@@ -712,7 +831,7 @@
       {label: 'Tamanho do horário', value: clockSizeLabel(SM.clockSize()),
         step: function (d) { SM.setClockSize(stepList(CLOCK_SIZES, SM.clockSize(), d)); }},
       {label: 'Posição na tela', value: clockPosLabel(SM.clockPos()),
-        step: function (d) { SM.setClockPos(stepList(['bl', 'br', 'tl', 'tr', 'center'], SM.clockPos(), d)); }},
+        step: function (d) { SM.setClockPos(stepList(['bl', 'br', 'cl', 'center', 'cr', 'tl', 'tr'], SM.clockPos(), d)); }},
       {label: 'Cor da letra', value: colorName(TEXT_PALETTE, SM.clockColor()),
         step: function (d) { SM.setClockColor(stepColor(TEXT_PALETTE, SM.clockColor(), d)); }},
       {label: 'Contorno na letra', value: clockStrokeLabel(SM.clockStroke()),
@@ -749,8 +868,10 @@
   }
 
   function hcPosLabel(v) {
-    return v === 'tl' ? 'Superior esquerda' : v === 'tc' ? 'Superior centro' : v === 'center' ? 'Centro da tela'
-      : v === 'mr' ? 'Centro direita' : v === 'bl' ? 'Acima da barra (Esq.)' : v === 'br' ? 'Acima da barra (Dir.)' : 'Centro esquerda';
+    return v === 'tl' ? 'Superior esquerda' : v === 'tc' ? 'Superior centro'
+      : v === 'ml' ? 'Acima do centro (Esq.)' : v === 'mr' ? 'Acima do centro (Dir.)'
+      : v === 'cl' ? 'Centro esquerda' : v === 'center' ? 'Centro da tela' : v === 'cr' ? 'Centro direita'
+      : v === 'bl' ? 'Acima da barra (Esq.)' : v === 'br' ? 'Acima da barra (Dir.)' : 'Centro esquerda';
   }
   function hcColorLabel(v) {
     return v === 'auto' ? 'Automática (Tema)' : colorName(TEXT_PALETTE, v);
@@ -765,7 +886,7 @@
       {label: 'Mostrar relógio na Home', toggle: SM.hcShow(),
         step: function () { SM.setHcShow(!SM.hcShow()); applyHomeClockVisuals(); }},
       {label: 'Posição na Home', value: hcPosLabel(SM.hcPos()),
-        step: function (d) { SM.setHcPos(stepList(['ml', 'center', 'tl', 'tc', 'mr', 'bl', 'br'], SM.hcPos(), d)); applyHomeClockVisuals(); }},
+        step: function (d) { SM.setHcPos(stepList(['cl', 'center', 'cr', 'ml', 'mr', 'tl', 'tc', 'bl', 'br'], SM.hcPos(), d)); applyHomeClockVisuals(); }},
       {label: 'Estilo / Fundo', value: clockStyleLabel(SM.hcStyle()),
         step: function (d) { SM.setHcFollowStandby(false); SM.setHcStyle(stepList(['none', 'glass', 'dark', 'outline', 'pill', 'neon'], SM.hcStyle(), d)); applyHomeClockVisuals(); }},
       {label: 'Fonte do relógio', value: clockFontLabel(SM.hcFont()),
@@ -907,28 +1028,12 @@
   }
 
   var homeBgTimer = 0, homeBgIdx = 0, homeBgFront = 0, homeBgRunning = false, homeBgSig = '';
-  var intentionalHubAt = 0, launchedExternalAt = 0, selfHomeGuard1 = 0, selfHomeGuard2 = 0;
+  var intentionalHubAt = 0;
 
-  function markExternalLaunch() { launchedExternalAt = Date.now(); }
-
-  function checkSelfHomeReturn() {
-    clearTimeout(selfHomeGuard1);
-    clearTimeout(selfHomeGuard2);
-    if (!document.hidden) return;
-    if (!TV.canReturnHome || !Prefs.homeReturns()) return;
-    // User explicitly clicked "Ir para a Home da Samsung": never pull back!
-    if (Date.now() - intentionalHubAt < 15000) return;
-    // User just launched another app (Netflix, YouTube, HDMI, TV Settings): let TV.js watchBack handle it!
-    if (Date.now() - launchedExternalAt < 4000) return;
-    // Otherwise user pressed the physical Home button (casinha) while inside Free My TV: pull Free My TV back!
-    function snap() {
-      if (!document.hidden) return;
-      if (Date.now() - intentionalHubAt < 15000 || Date.now() - launchedExternalAt < 4000) return;
-      if (TV.comeBack) TV.comeBack();
-    }
-    selfHomeGuard1 = setTimeout(snap, 420);
-    selfHomeGuard2 = setTimeout(snap, 1250);
-  }
+  // Smart Home button toggle:
+  // - Inside another app / HDMI / Live TV: TV.js watchBack catches Home press and brings Free My TV back.
+  // - Already inside Free My TV: Home button lets Samsung open its normal Smart Hub without pulling back!
+  function markExternalLaunch() {}
 
   function applyHomeBgTheme() {
     var hb = $('homeBg');
@@ -1042,7 +1147,7 @@
         setClass(front, 'on', false);
         var oldS = front;
         homeBgFront = nextIdx;
-        setTimeout(function () { clearSlideVideos(oldS); }, 1100);
+        setTimeout(function () { clearSlideVideos(oldS); if (oldS && !hasClass(oldS, 'on')) oldS.innerHTML = ''; }, 1100);
       }, 80);
       var wait = (item.kind === 'video' || item.kind === 'gif')
         ? (SM && SM.mediaDurationMs() ? SM.mediaDurationMs() : 180000)
@@ -1139,8 +1244,20 @@
         step: function (d) { SM.setIntervalSec(stepList([8, 15, 30, 60], SM.intervalSec(), d)); }},
       {label: 'Duração de Vídeo / GIF', value: mediaDurLabel(SM.mediaDurationSec()),
         step: function (d) { SM.setMediaDurationSec(stepList([30, 60, 180, 300, 0], SM.mediaDurationSec(), d)); }},
+      {label: 'Brilho no Standby (← →)', value: SM.saverBrightness() + '%',
+        step: function (d) { SM.setSaverBrightness(stepList([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], SM.saverBrightness(), d)); }},
       {label: 'Economia de energia após', value: standbyIdleLabel(SM.ecoMin()),
         step: function (d) { SM.setEcoMin(stepList([5, 10, 15, 30, 0], SM.ecoMin(), d)); }},
+      {label: 'Desligar TV após', value: standbyIdleLabel(SM.powerOffMin()),
+        step: function (d) { SM.setPowerOffMin(stepList([15, 20, 30, 60, 120, 0], SM.powerOffMin(), d)); }},
+      {label: 'Parear auto-desligar TV', value: SM.isTvPaired() ? 'Pareada ✓' : 'Parear ›', okOnly: true,
+        step: function () {
+          toast('Aceite "Permitir" no aviso da Samsung na tela…');
+          SM.pairTv(function (ok, err) {
+            if (st.zone === Z.SETTINGS) renderSettings();
+            toast(ok ? 'TV pareada! Auto-desligar pronto.' : ('Falha ao parear: ' + (err || 'tente novamente')));
+          });
+        }},
       {label: 'Testar Standby agora', value: '▶', okOnly: true,
         step: function () { startStandbyNow(); }},
       {label: 'Ir para a Home da Samsung', value: '›', okOnly: true,
@@ -1474,13 +1591,22 @@
     el('div', 'date', clock);
     el('div', 'title', clock);
     var hint = el('div', 'hint', clock);
+    el('div', 'saver-dim', s);
+    el('div', 'saver-hud', s);
     applyClockVisuals(s);
+    applySaverBrightness();
     startClockSecTicker();
     var front = a;
+    var currentPos = -1;
 
-    function next() {
+    function showAt(idx, manual) {
       if (!saverOn) return;
-      var p = photos.length ? photos[saverIndex++ % photos.length] : null;
+      clearTimeout(saverTimer);
+      saverTimer = 0;
+      var len = photos.length;
+      if (len) currentPos = ((idx % len) + len) % len;
+      saverIndex = len ? ((currentPos + 1) % len) : 0;
+      var p = len ? photos[currentPos] : null;
       var back = front === a ? b : a;
       var delay = photoInterval;
       if (p) {
@@ -1497,13 +1623,21 @@
           setClass(front, 'on', false);
           var oldSlide = front;
           front = back;
-          setTimeout(function () { clearSlideVideos(oldSlide); }, 1100);
+          setTimeout(function () { clearSlideVideos(oldSlide); if (oldSlide && !hasClass(oldSlide, 'on')) oldSlide.innerHTML = ''; }, 1100);
         }, 80);
+        if (manual && len > 1) showSaverHud((currentPos + 1) + ' / ' + len);
       }
       tickSaverClock(clock);
-      if (delay > 0) saverTimer = setTimeout(next, delay);
+      if (delay > 0 && len > 1) {
+        saverTimer = setTimeout(function () { showAt(currentPos + 1, false); }, delay);
+      }
     }
-    next();
+
+    saverStepFn = function (dir) {
+      if (!photos.length) return;
+      showAt(currentPos + (dir < 0 ? -1 : 1), true);
+    };
+    showAt(saverIndex, false);
   }
 
   var perfFull=false, perfID=0, perfStart=null, perfFrames=0, perfHistory=[];
@@ -3195,10 +3329,10 @@
   function checkNight() {
     var night = Data.isNight(Date.now());
     setClass(body, 'night', night);
-    applyHomeBgTheme();
-    applyHomeClockVisuals();
     if (night === lastNight) return;
     lastNight = night;
+    applyHomeBgTheme();
+    applyHomeClockVisuals();
     document.documentElement.style.background = night ? '#0B0B0D' : '';
     try { localStorage.setItem('fmtv.night', night ? 'true' : 'false'); } catch (e) {}   // for index.html, next start
   }
@@ -3305,11 +3439,13 @@
     var side = el('div', 'side', shift);
     el('div', 'temp', side);
     el('div', 'cond', side);
+    el('div', 'saver-dim', a); el('div', 'saver-hud', a);
     ambientOn = true;updateFPS();
     stopHomeBg();
     stopHomeSecTicker();
     setTVScreenSaver(false);
     applyClockVisuals(a);
+    applySaverBrightness();
     startClockSecTicker();
     ambientTimer = setInterval(tickAmbient, 30000);
     tickAmbient();
@@ -3339,7 +3475,7 @@
   }
 
   function poke(ok) {
-    idleAt = Date.now();
+    idleAt = Date.now(); powerOffSent = false;
     if (ecoOn) { exitEcoMode(); return true; }
     if (ambientOn) { hideAmbient();updateFPS(); return true; }
     if (!saverOn) return false;
@@ -3353,6 +3489,7 @@
 
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
+    if (handleStandbyKey(k)) { e.preventDefault(); return; }
     if (poke(k === TV.keys.ok)) { e.preventDefault(); return; }   // the first press only wakes the screen (or OK watches)
     if (typing(k)) return;
     if (k === TV.keys.left) move(-1, 0);
@@ -3476,12 +3613,11 @@
     // relaunch) shows the home screen, never a screensaver that started while the app was out of sight.
     hideSaver();
     hideAmbient();
-    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();checkSelfHomeReturn();return;}
-    clearTimeout(selfHomeGuard1); clearTimeout(selfHomeGuard2);
-    idleAt = Date.now(); setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();return;}
+    idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
-    loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); Data.refresh(); });
+    if (!apps.length || Date.now() - lastAppsLoadAt > 300000) { lastAppsLoadAt = Date.now(); loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); if (homeShowsPicks()) Data.refresh(); }); } else { updateFocus(); if (homeShowsPicks()) Data.refresh(); }
   });
 
   $('goService').onclick=function(){actionIndex=0;actChoice();};
@@ -3499,8 +3635,8 @@
       if (nowPicks !== lastHomePicks) { lastHomePicks = nowPicks; cards = []; renderCards(); }
       updateHomeBg(false);
       applyHomeClockVisuals();
-      if (saverOn) { applyClockVisuals($('saver')); startClockSecTicker(); var sc=$('saver').querySelector('.clock'); if(sc)tickSaverClock(sc); }
-      if (ambientOn) { applyClockVisuals($('ambient')); startClockSecTicker(); tickAmbient(); }
+      if (saverOn) { applyClockVisuals($('saver')); applySaverBrightness(); startClockSecTicker(); var sc=$('saver').querySelector('.clock'); if(sc)tickSaverClock(sc); }
+      if (ambientOn) { applyClockVisuals($('ambient')); applySaverBrightness(); startClockSecTicker(); tickAmbient(); }
     });
     window.StandbyMgr.onTrigger(function () {
       if (!document.hidden) startStandbyNow();
@@ -3510,7 +3646,7 @@
     });
     setInterval(function () {
       if (!document.hidden && !standbyOpen && !ecoOn) window.StandbyMgr.sync(false);
-    }, 20000);
+    }, 30000);
   }
   I18N.set(Prefs.language());
   direction();
@@ -3526,6 +3662,7 @@
   // Until Inter is in, the small clock has the fallback font's width: measured again then (and on every minute anyway).
   window.addEventListener('load', placeButtons);
   try { document.fonts.ready.then(placeButtons); } catch (e) {}
+  lastAppsLoadAt = Date.now();
   loadApps(function () {
     renderAll();
     updateHomeBg(true);
@@ -3535,12 +3672,21 @@
   });
   setInterval(function () {
     if (resting()) return;
+    var pOffLimit = window.StandbyMgr ? window.StandbyMgr.powerOffMs() : 1200000;
+    if (pOffLimit > 0 && !document.hidden && !powerOffSent) {
+      var elapsedIdle = Date.now() - idleAt;
+      if (elapsedIdle >= pOffLimit) { triggerTvPowerOff(); return; }
+      if (ecoOn && (pOffLimit - elapsedIdle) <= 45000 && $('ecoMsg')) {
+        $('ecoMsg').textContent = 'Desligando a TV em breve… Pressione qualquer tecla para cancelar';
+        setClass($('ecoMsg'), 'fade', false);
+      }
+    }
+    if (ecoOn) return;
     checkNight();
-    Data.refresh();
-    applyDim();   // automatic: medium from 22:00, off again at 07:00
+    if (homeShowsPicks() || Prefs.weather() || Prefs.quotes()) Data.refresh();
+    applyDim();
     // Only on screen: behind another app nobody presses our keys, so idleAt grows old and the screensaver would start
     // there, turning photos every 12 s for nothing while Netflix or YouTube plays.
-    if (ecoOn) return;
     var ecoLimit = window.StandbyMgr ? window.StandbyMgr.ecoMs() : 600000;
     if (ecoLimit > 0 && !document.hidden && Date.now() - idleAt >= ecoLimit) {
       enterEcoMode();
