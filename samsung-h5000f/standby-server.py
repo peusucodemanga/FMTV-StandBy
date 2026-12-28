@@ -1383,16 +1383,25 @@ MOBILE_HTML = r"""<!doctype html>
     <div class="row">
       <label for="selSaverBright">Brilho no Standby (← → no controle)</label>
       <select id="selSaverBright">
-        <option value="100">100% (Normal)</option>
-        <option value="90">90%</option>
-        <option value="80">80%</option>
-        <option value="70">70%</option>
-        <option value="60">60%</option>
-        <option value="50">50%</option>
-        <option value="40">40%</option>
-        <option value="30">30%</option>
-        <option value="20">20%</option>
-        <option value="10">10% (Mínimo)</option>
+        <option value="100">Papel de parede 100% (Normal)</option>
+        <option value="90">Papel de parede 90%</option>
+        <option value="80">Papel de parede 80%</option>
+        <option value="70">Papel de parede 70%</option>
+        <option value="60">Papel de parede 60%</option>
+        <option value="50">Papel de parede 50%</option>
+        <option value="40">Papel de parede 40%</option>
+        <option value="30">Papel de parede 30%</option>
+        <option value="20">Papel de parede 20%</option>
+        <option value="10">Papel de parede 10% (Relógio 100%)</option>
+        <option value="0">Fundo 10% · Relógio 90%</option>
+        <option value="-10">Fundo 10% · Relógio 80%</option>
+        <option value="-20">Fundo 10% · Relógio 70%</option>
+        <option value="-30">Fundo 10% · Relógio 60%</option>
+        <option value="-40">Fundo 10% · Relógio 50%</option>
+        <option value="-50">Fundo 10% · Relógio 40%</option>
+        <option value="-60">Fundo 10% · Relógio 30%</option>
+        <option value="-70">Fundo 10% · Relógio 20%</option>
+        <option value="-80">Fundo 10% · Relógio 10% (Mínimo)</option>
       </select>
     </div>
     <div class="row">
@@ -2598,7 +2607,7 @@ class Handler(BaseHTTPRequestHandler):
                     s["ecoMin"] = int(body["ecoMin"])
                 if isinstance(body.get("powerOffMin"), (int, float)) and 0 <= body["powerOffMin"] <= 240:
                     s["powerOffMin"] = int(body["powerOffMin"])
-                if isinstance(body.get("saverBrightness"), (int, float)) and 10 <= body["saverBrightness"] <= 100:
+                if isinstance(body.get("saverBrightness"), (int, float)) and -80 <= body["saverBrightness"] <= 100:
                     s["saverBrightness"] = int(body["saverBrightness"])
                 if isinstance(body.get("spotifyTvAudio"), bool):
                     s["spotifyTvAudio"] = body["spotifyTvAudio"]

@@ -4,8 +4,8 @@ E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjung
 
 ## O que mudou
 
-- **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear e desfoque.
-- **Stand-by:** mostra suas mídias com atalhos no controle (`↑` / `↓` troca a imagem e `←` / `→` muda o brilho).
+- **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear, desfoque e tela limpa enquanto carrega.
+- **Stand-by:** mostra suas mídias com atalhos no controle (`↑` / `↓` troca a imagem e `←` / `→` muda o brilho, escurecendo primeiro só o fundo até 10% e só depois o relógio).
 - **Relógios:** o da tela inicial e o do stand-by podem ser personalizados separados (fonte, negrito, tamanho, posição, cor, contorno, sombra e fundo).
 - **Extras:** economia de energia, auto-desligar, atalhos nos números `1` a `9` ligados aos apps favoritos, botão `0` pra caixinha do Spotify e uns ajustes pra deixar a TV mais leve.
 

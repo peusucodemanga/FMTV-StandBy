@@ -99,7 +99,7 @@ window.StandbyMgr = (function () {
     if (typeof obj.mediaDurationSec === 'number' && obj.mediaDurationSec >= 0) prefs.mediaDurationSec = obj.mediaDurationSec;
     if (typeof obj.ecoMin === 'number' && obj.ecoMin >= 0) prefs.ecoMin = obj.ecoMin;
     if (typeof obj.powerOffMin === 'number' && obj.powerOffMin >= 0) prefs.powerOffMin = obj.powerOffMin;
-    if (typeof obj.saverBrightness === 'number' && obj.saverBrightness >= 10 && obj.saverBrightness <= 100) prefs.saverBrightness = Math.round(obj.saverBrightness);
+    if (typeof obj.saverBrightness === 'number' && obj.saverBrightness >= -80 && obj.saverBrightness <= 100) prefs.saverBrightness = Math.round(obj.saverBrightness);
     if (typeof obj.spotifyTvAudio === 'boolean') prefs.spotifyTvAudio = obj.spotifyTvAudio;
     if (typeof obj.showClock === 'boolean') prefs.showClock = obj.showClock;
     if (/^(glass|dark|none|outline|pill|neon)$/.test(obj.clockStyle)) prefs.clockStyle = obj.clockStyle;
@@ -371,15 +371,6 @@ window.StandbyMgr = (function () {
         applyPrefsObj(man.settings);hasLocalPrefs=true;
         changed=changed || before!==JSON.stringify(prefs);
       }
-      // Migrate the old wallpaper-only default once. A later explicit choice always wins.
-      try{
-        if(localStorage.getItem('h5000.home.v331')===null){
-          if(prefs.homeMode==='standby' && !localDirty){
-            prefs.homeMode='both';revision++;localDirty=true;changed=true;
-          }
-          localStorage.setItem('h5000.home.v331','1');
-        }
-      }catch(ignore){}
       if(man.triggerStandbyAt && man.triggerStandbyAt>lastTrigger){
         var first=lastTrigger===0;lastTrigger=man.triggerStandbyAt;
         if(!first && triggerCb)setTimeout(function(){triggerCb();},50);
@@ -526,7 +517,7 @@ window.StandbyMgr = (function () {
     powerOffMs: function () { return prefs.powerOffMin > 0 ? prefs.powerOffMin * 60000 : 0; },
     saverBrightness: function () { return prefs.saverBrightness; },
     setSaverBrightness: function (v) {
-      var n = Math.max(10, Math.min(100, Math.round(v)));
+      var n = Math.max(-80, Math.min(100, Math.round(v)));
       if (n !== prefs.saverBrightness) { prefs.saverBrightness = n; savePrefs(); }
     },
     isTvPaired: function () { return tvPaired; },

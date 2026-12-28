@@ -1,2 +1,2 @@
-/* H5000F - local build v3.3.1 */
-window.CONFIG = {"tmdbKey": "", "tmdbRegion": "BR", "latitude": "", "longitude": "", "city": "", "language": "pt", "currency": "BRL", "temperature": "C", "theme": "auto", "showCrypto": false, "hideAnimation": false, "kidsPicks": false, "hideApps": [], "shelfApps": [], "drawerFirst": false, "homeButton": true, "smartHub": true, "standbyServer": "http://192.168.0.26:8765", "openPicksIn": "apps", "clockFormat": "24"};
+/* H5000F - local build v3.3.6 */
+window.CONFIG = {"tmdbKey": "", "tmdbRegion": "BR", "latitude": "-10.9472", "longitude": "-37.0731", "city": "Aracaju, SE", "language": "pt", "currency": "BRL", "temperature": "C", "theme": "auto", "showCrypto": false, "hideAnimation": false, "kidsPicks": false, "hideApps": [], "shelfApps": [], "drawerFirst": false, "homeButton": true, "smartHub": true, "standbyServer": "http://192.168.0.26:8765", "openPicksIn": "apps", "clockFormat": "24"};

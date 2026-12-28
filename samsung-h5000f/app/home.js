@@ -649,13 +649,30 @@
     }
   }
 
+  function saverBrightnessParts(b) {
+    var v = typeof b === 'number' ? Math.max(-80, Math.min(100, Math.round(b))) : 100;
+    return { wp: v >= 10 ? v : 10, clk: v >= 10 ? 100 : Math.max(10, 90 + v) };
+  }
+
+  function saverBrightnessLabel(b) {
+    var p = saverBrightnessParts(b);
+    return p.clk < 100 ? ('Fundo 10% · Relógio ' + p.clk + '%') : (p.wp + '%');
+  }
+
   function applySaverBrightness() {
-    var b = window.StandbyMgr ? window.StandbyMgr.saverBrightness() : 100;
-    var dimOp = ((100 - Math.max(10, Math.min(100, b))) / 100).toFixed(2);
+    var SM = window.StandbyMgr;
+    var b = SM ? SM.saverBrightness() : 100;
+    var p = saverBrightnessParts(b);
+    var wpDimOp = ((100 - p.wp) / 100).toFixed(2);
     var sDim = $('saver') ? $('saver').querySelector('.saver-dim') : null;
+    if (sDim) sDim.style.opacity = wpDimOp;
+    var sClk = $('saver') ? $('saver').querySelector('.clock') : null;
+    if (sClk) {
+      var baseOp = ((SM ? SM.clockOpacity() : 100) || 100) / 100;
+      sClk.style.opacity = (baseOp * (p.clk / 100)).toFixed(3);
+    }
     var aDim = $('ambient') ? $('ambient').querySelector('.saver-dim') : null;
-    if (sDim) sDim.style.opacity = dimOp;
-    if (aDim) aDim.style.opacity = dimOp;
+    if (aDim) aDim.style.opacity = ((100 - Math.max(10, Math.min(100, b))) / 100).toFixed(2);
   }
 
   function showSaverHud(text) {
@@ -671,10 +688,21 @@
 
   function adjustSaverBrightness(delta) {
     if (!window.StandbyMgr) return;
-    var next = Math.max(10, Math.min(100, window.StandbyMgr.saverBrightness() + delta));
+    var cur = window.StandbyMgr.saverBrightness();
+    if (ambientOn && !saverOn) {
+      var nextA = Math.max(10, Math.min(100, Math.max(10, cur) + delta));
+      window.StandbyMgr.setSaverBrightness(nextA);
+      applySaverBrightness();
+      showSaverHud('☀ Brilho ' + nextA + '%');
+      return;
+    }
+    var next = Math.max(-80, Math.min(100, cur + delta));
     window.StandbyMgr.setSaverBrightness(next);
     applySaverBrightness();
-    showSaverHud('☀ Brilho ' + next + '%');
+    var p = saverBrightnessParts(next);
+    if (p.clk < 100) showSaverHud('☀ Papel de parede 10% · Relógio ' + p.clk + '%');
+    else if (p.wp === 10) showSaverHud('☀ Papel de parede 10% · Relógio 100%');
+    else showSaverHud('☀ Papel de parede ' + p.wp + '%');
   }
 
   function handleStandbyKey(k) {
@@ -1307,9 +1335,7 @@
         };
       });
     }
-    return localPicks.slice(0, 12).map(function (p) {
-      return { id: p.id, kind: 'image', src: p.backdrop };
-    });
+    return [];
   }
 
   function stopHomeBg() {
@@ -1336,12 +1362,24 @@
     var SM = window.StandbyMgr;
     var want = homeUsesStandbyBg();
     var list = want ? homeBgMediaList() : [];
-    var active = want && list.length > 0;
-    setClass(body, 'home-bg-on', active);
-    setClass(hb, 'on', active);
+    var hasMedia = want && list.length > 0;
+    setClass(body, 'home-bg-on', want);
+    setClass(hb, 'on', want);
+    setClass(hb, 'has-media', hasMedia);
     setClass(hb, 'fit-cover', SM && SM.wallpaperFit() === 'cover');
     applyHomeBgTheme();
-    if (!active || document.hidden || saverOn || ambientOn || ecoOn) {
+    if (!hasMedia) {
+      stopHomeBg();
+      homeBgSig = '';
+      var emptySlides = hb.querySelectorAll('.hb-slide');
+      for (var es = 0; es < emptySlides.length; es++) {
+        setClass(emptySlides[es], 'on', false);
+        clearSlideVideos(emptySlides[es]);
+        emptySlides[es].innerHTML = '';
+      }
+      return;
+    }
+    if (document.hidden || saverOn || ambientOn || ecoOn) {
       stopHomeBg();
       return;
     }
@@ -1478,8 +1516,8 @@
         step: function (d) { SM.setIntervalSec(stepList([8, 15, 30, 60], SM.intervalSec(), d)); }},
       {label: 'Duração de Vídeo / GIF', value: mediaDurLabel(SM.mediaDurationSec()),
         step: function (d) { SM.setMediaDurationSec(stepList([30, 60, 180, 300, 0], SM.mediaDurationSec(), d)); }},
-      {label: 'Brilho no Standby (← →)', value: SM.saverBrightness() + '%',
-        step: function (d) { SM.setSaverBrightness(stepList([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], SM.saverBrightness(), d)); }},
+      {label: 'Brilho no Standby (← →)', value: saverBrightnessLabel(SM.saverBrightness()),
+        step: function (d) { SM.setSaverBrightness(stepList([-80, -70, -60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], SM.saverBrightness(), d)); }},
       {label: 'Economia de energia após', value: standbyIdleLabel(SM.ecoMin()),
         step: function (d) { SM.setEcoMin(stepList([5, 10, 15, 30, 0], SM.ecoMin(), d)); }},
       {label: 'Desligar TV após', value: standbyIdleLabel(SM.powerOffMin()),
@@ -1672,8 +1710,9 @@
 
     var clk = node.querySelector('.clock');
     if (clk) {
+      var clkFactor = node.id === 'saver' ? (saverBrightnessParts(SM.saverBrightness()).clk / 100) : 1;
       clk.style.color = col;
-      clk.style.opacity = String(op);
+      clk.style.opacity = (op * clkFactor).toFixed(3);
       if (SM.clockStyle() === 'neon') {
         clk.style.borderColor = accent;
         clk.style.boxShadow = '0 0 28px ' + accent + ', inset 0 0 12px rgba(255,255,255,.12)';
@@ -1729,9 +1768,7 @@
           };
         });
       }
-      return localPicks.slice(0, 16).map(function (p) {
-        return { custom: true, kind: 'image', fallback: true, src: p.backdrop, title: 'Envie fotos, GIFs ou vídeos em Configurações → QR Code' };
-      });
+      return [];
     }
     var base = Data.showcase().filter(function (p) { return p.backdrop && (p.source === 'jellyfin' || Data.usable(p.app)); });
     if (base.length) return base.map(function (p) { return { custom: false, kind: 'image', backdrop: p.backdrop, title: p.title, app: p.app, source: p.source }; });
