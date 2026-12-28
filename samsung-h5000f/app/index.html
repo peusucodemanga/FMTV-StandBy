@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=1920, height=1080">
 <title>Free My TV</title>
 <link rel="stylesheet" href="home.css">
+<script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
 <script>
@@ -60,7 +61,7 @@
 <div id="standbyqr"><div id="qrBox">
   <div class="qrHead">
     <div>
-      <h2>Fotos do Standby (QR Code)</h2>
+      <h2>Fotos, Vídeos e GIFs do Standby</h2>
       <div id="qrStatus" class="qrStatus">Verificando servidor local…</div>
     </div>
     <div class="qrBackHint">Voltar fecha</div>
@@ -72,9 +73,9 @@
     </div>
     <div class="qrRight">
       <ol class="qrSteps">
-        <li>Conecte o celular no mesmo Wi-Fi da TV e escaneie o QR Code.</li>
-        <li>Envie, ordene ou remova fotos diretamente pelo navegador do celular.</li>
-        <li>A TV salva uma cópia local para o Standby funcionar mesmo com o PC desligado.</li>
+        <li>Escaneie o QR Code no celular (mesmo Wi-Fi) para enviar fotos em qualidade original, GIFs ou vídeos MP4.</li>
+        <li>Você também pode personalizar o relógio (fonte, fundo, cor, posição) direto pelo celular ou pelas Configurações da TV.</li>
+        <li>Vídeos e GIFs tocam por 3 min; após 10 min sem interação, a TV entra no modo Economia de Energia.</li>
       </ol>
       <div id="qrThumbs" class="qrThumbs"></div>
       <div id="qrServerBox" class="qrServerBox">
@@ -99,10 +100,11 @@
   <div id="keypick" class="layer sheet"><div class="box"></div></div>
   <div id="about" class="layer sheet"><div class="box"></div></div>
   <div id="dim" class="layer"></div>
-  <div id="ambient" class="layer"></div>
-  <div id="saver" class="layer"></div>
   <div id="toast"></div>
 </div>
+<div id="ambient" class="native-fs"></div>
+<div id="saver" class="native-fs"></div>
+<div id="eco"><div id="ecoMsg">Modo Economia de Energia · Pressione qualquer tecla para voltar</div></div>
 <script src="config.js"></script>
 <script src="coins.js"></script>
 <script src="i18n.js"></script>

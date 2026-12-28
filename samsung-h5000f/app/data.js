@@ -1377,7 +1377,7 @@ var Data = (function () {
     picks: now,
     showcase: all,
     /** TMDB's pictures are paths, at the size asked for; TVmaze's are whole addresses, kept only at one size. */
-    image: function (path, size) { if(/^(art\/tt\d+-[bp]|standby\/img-\d+)\.(jpg|jpeg|webp|png)$/.test(path||''))return path; return !path ? '' : path.charAt(0) === '/' ? 'https://image.tmdb.org/t/p/' + (size || 'w1280') + path : mazeImage(path); },
+    image: function (path, size) { if(/^(art\/tt\d+-[bp]|standby\/media-\d+)\.(jpg|jpeg|webp|png|gif)$/.test(path||''))return path; return !path ? '' : path.charAt(0) === '/' ? 'https://image.tmdb.org/t/p/' + (size || 'w1280') + path : mazeImage(path); },
     /**
      * A pick's poster: with Posters with ratings on, RPDB's, the same poster with its scores in a strip along its bottom,
      * asked by the TMDB id it already has; else its own (TMDB's, or TVmaze's for those picks; '' without one).
