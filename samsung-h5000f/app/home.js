@@ -554,7 +554,7 @@
   }
 
   // MARK: - Samsung Native Power/ScreenSaver API & Eco Mode (10 min idle)
-  var ecoOn = false, ecoFadeTimer = 0, clockSecTimer = 0;
+  var ecoOn = false, ecoFadeTimer = 0, clockSecTimer = 0, homeSecTimer = 0;
 
   function setTVScreenSaver(allow) {
     try {
@@ -583,6 +583,7 @@
     dismissChoice();
     perfFull = false;
     stopHomeBg();
+    stopHomeSecTicker();
     hideSaver();
     hideAmbient();
     updateFPS();
@@ -604,6 +605,7 @@
     setTVScreenSaver(false);
     idleAt = Date.now();
     updateHomeBg(false);
+    startHomeSecTicker();
   }
 
   // MARK: - Standby Photo/Video/GIF Gallery, Rich Clock Customization & QR Code Sheet
@@ -648,10 +650,18 @@
     return v === 'dark' ? 'Fundo escuro' : v === 'none' ? 'Sem fundo' : v === 'outline' ? 'Moldura fina' : v === 'pill' ? 'Pílula' : v === 'neon' ? 'Borda neon' : 'Vidro';
   }
   function clockFontLabel(v) {
-    return v === 'serif' ? 'Clássica (Serif)' : v === 'mono' ? 'Digital (Mono)' : v === 'bold' ? 'Impacto (Bold)' : v === 'thin' ? 'Ultra fina' : v === 'round' ? 'Arredondada' : 'Moderna';
+    return v === 'serif' ? 'Clássica (Serif)' : v === 'mono' ? 'Digital (Mono)' : v === 'bold' ? 'Impacto (Condensada)' : v === 'thin' ? 'Ultra fina' : v === 'round' ? 'Arredondada' : 'Moderna';
   }
+  function clockTimeWeight(font, isBold) {
+    if (isBold) return font === 'bold' ? '800' : '700';
+    if (font === 'thin') return '200';
+    if (font === 'modern') return '300';
+    return '400';
+  }
+  var CLOCK_SIZES = ['xxs', 'xs', 'small', 'medium', 'ml', 'large', 'xlarge', 'xxl'];
   function clockSizeLabel(v) {
-    return v === 'small' ? 'Pequeno' : v === 'large' ? 'Grande' : v === 'xlarge' ? 'Gigante' : 'Médio';
+    return v === 'xxs' ? 'Mínimo' : v === 'xs' ? 'Muito pequeno' : v === 'small' ? 'Pequeno'
+      : v === 'ml' ? 'Médio-grande' : v === 'large' ? 'Grande' : v === 'xlarge' ? 'Gigante' : v === 'xxl' ? 'Mega' : 'Médio';
   }
   function clockPosLabel(v) {
     return v === 'br' ? 'Inferior direito' : v === 'tl' ? 'Superior esquerdo' : v === 'tr' ? 'Superior direito' : v === 'center' ? 'Centro' : 'Inferior esquerdo';
@@ -668,6 +678,25 @@
     return arr[(i + (d || 1) + arr.length) % arr.length];
   }
 
+  function clockDateSizeLabel(v) {
+    return v === 'xxs' ? 'Mínima' : v === 'xs' ? 'Muito pequena' : v === 'small' ? 'Pequena'
+      : v === 'ml' ? 'Média-grande' : v === 'large' ? 'Grande' : v === 'xlarge' ? 'Extra grande' : v === 'xxl' ? 'Mega' : 'Média';
+  }
+  function clockDateWeightLabel(v) {
+    return v <= 300 ? 'Fina' : v <= 500 ? 'Normal' : v <= 600 ? 'Média' : v <= 700 ? 'Grossa (Negrito)' : 'Extra grossa';
+  }
+  function outerOutlineShadow(radius, color) {
+    if (!radius || radius <= 0) return '';
+    // Crisp 8-direction ring strictly OUTSIDE the glyph (no muddy 16-layer GPU overdraw)
+    var r = Math.round(radius * 10) / 10;
+    var dirs = [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
+    var parts = [];
+    for (var i = 0; i < dirs.length; i++) {
+      parts.push((dirs[i][0] * r) + 'px ' + (dirs[i][1] * r) + 'px 0 ' + color);
+    }
+    return parts.join(', ');
+  }
+
   function clockSettingsRows() {
     var SM = window.StandbyMgr;
     if (!SM) return [];
@@ -678,8 +707,10 @@
         step: function (d) { SM.setClockStyle(stepList(['glass', 'dark', 'none', 'outline', 'pill', 'neon'], SM.clockStyle(), d)); }},
       {label: 'Fonte do relógio', value: clockFontLabel(SM.clockFont()),
         step: function (d) { SM.setClockFont(stepList(['modern', 'thin', 'serif', 'mono', 'bold', 'round'], SM.clockFont(), d)); }},
-      {label: 'Tamanho do relógio', value: clockSizeLabel(SM.clockSize()),
-        step: function (d) { SM.setClockSize(stepList(['small', 'medium', 'large', 'xlarge'], SM.clockSize(), d)); }},
+      {label: 'Fonte em negrito (Bold)', toggle: SM.clockBold(),
+        step: function () { SM.setClockBold(!SM.clockBold()); }},
+      {label: 'Tamanho do horário', value: clockSizeLabel(SM.clockSize()),
+        step: function (d) { SM.setClockSize(stepList(CLOCK_SIZES, SM.clockSize(), d)); }},
       {label: 'Posição na tela', value: clockPosLabel(SM.clockPos()),
         step: function (d) { SM.setClockPos(stepList(['bl', 'br', 'tl', 'tr', 'center'], SM.clockPos(), d)); }},
       {label: 'Cor da letra', value: colorName(TEXT_PALETTE, SM.clockColor()),
@@ -696,6 +727,10 @@
         step: function () { SM.setClockSeconds(!SM.clockSeconds()); }},
       {label: 'Mostrar data', toggle: SM.clockDate(),
         step: function () { SM.setClockDate(!SM.clockDate()); }},
+      {label: 'Tamanho da data', value: clockDateSizeLabel(SM.clockDateSize()),
+        step: function (d) { SM.setClockDateSize(stepList(CLOCK_SIZES, SM.clockDateSize(), d)); }},
+      {label: 'Espessura da data', value: clockDateWeightLabel(SM.clockDateWeight()),
+        step: function (d) { SM.setClockDateWeight(stepList([300, 500, 600, 700, 800], SM.clockDateWeight(), d)); }},
       {label: 'Testar Standby agora', value: '▶', okOnly: true,
         step: function () { startStandbyNow(); }}
     ];
@@ -711,6 +746,152 @@
     renderSettings();
     for (var i = 0; i < rowsNow.length; i++) if (rowsNow[i].clockCustom) st.row = i;
     updateFocus();
+  }
+
+  function hcPosLabel(v) {
+    return v === 'tl' ? 'Superior esquerda' : v === 'tc' ? 'Superior centro' : v === 'center' ? 'Centro da tela'
+      : v === 'mr' ? 'Centro direita' : v === 'bl' ? 'Acima da barra (Esq.)' : v === 'br' ? 'Acima da barra (Dir.)' : 'Centro esquerda';
+  }
+  function hcColorLabel(v) {
+    return v === 'auto' ? 'Automática (Tema)' : colorName(TEXT_PALETTE, v);
+  }
+  function homeClockSettingsRows() {
+    var SM = window.StandbyMgr;
+    if (!SM) return [];
+    var hcPalette = [['auto', 'Automática (Tema)']].concat(TEXT_PALETTE);
+    return [
+      {label: 'Usar estilo do Standby', toggle: SM.hcFollowStandby(),
+        step: function () { SM.setHcFollowStandby(!SM.hcFollowStandby()); applyHomeClockVisuals(); }},
+      {label: 'Mostrar relógio na Home', toggle: SM.hcShow(),
+        step: function () { SM.setHcShow(!SM.hcShow()); applyHomeClockVisuals(); }},
+      {label: 'Posição na Home', value: hcPosLabel(SM.hcPos()),
+        step: function (d) { SM.setHcPos(stepList(['ml', 'center', 'tl', 'tc', 'mr', 'bl', 'br'], SM.hcPos(), d)); applyHomeClockVisuals(); }},
+      {label: 'Estilo / Fundo', value: clockStyleLabel(SM.hcStyle()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcStyle(stepList(['none', 'glass', 'dark', 'outline', 'pill', 'neon'], SM.hcStyle(), d)); applyHomeClockVisuals(); }},
+      {label: 'Fonte do relógio', value: clockFontLabel(SM.hcFont()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcFont(stepList(['modern', 'thin', 'serif', 'mono', 'bold', 'round'], SM.hcFont(), d)); applyHomeClockVisuals(); }},
+      {label: 'Fonte em negrito (Bold)', toggle: SM.hcBold(),
+        step: function () { SM.setHcFollowStandby(false); SM.setHcBold(!SM.hcBold()); applyHomeClockVisuals(); }},
+      {label: 'Tamanho do horário', value: clockSizeLabel(SM.hcSize()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcSize(stepList(CLOCK_SIZES, SM.hcSize(), d)); applyHomeClockVisuals(); }},
+      {label: 'Cor da letra', value: hcColorLabel(SM.hcColor()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcColor(stepColor(hcPalette, SM.hcColor(), d)); applyHomeClockVisuals(); }},
+      {label: 'Contorno na letra', value: clockStrokeLabel(SM.hcStroke()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcStroke(stepList([0, 1, 2, 4, 6], SM.hcStroke(), d)); applyHomeClockVisuals(); }},
+      {label: 'Cor do contorno', value: colorName(STROKE_PALETTE, SM.hcStrokeColor()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcStrokeColor(stepColor(STROKE_PALETTE, SM.hcStrokeColor(), d)); applyHomeClockVisuals(); }},
+      {label: 'Sombra / Brilho', value: clockShadowLabel(SM.hcShadow()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcShadow(stepList(['none', 'soft', 'strong', 'glow'], SM.hcShadow(), d)); applyHomeClockVisuals(); }},
+      {label: 'Transparência', value: SM.hcOpacity() + '%',
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcOpacity(stepList([100, 85, 70, 50], SM.hcOpacity(), d)); applyHomeClockVisuals(); }},
+      {label: 'Mostrar segundos', toggle: SM.hcSeconds(),
+        step: function () { SM.setHcFollowStandby(false); SM.setHcSeconds(!SM.hcSeconds()); applyHomeClockVisuals(); }},
+      {label: 'Mostrar data', toggle: SM.hcDate(),
+        step: function () { SM.setHcFollowStandby(false); SM.setHcDate(!SM.hcDate()); applyHomeClockVisuals(); }},
+      {label: 'Tamanho da data', value: clockDateSizeLabel(SM.hcDateSize()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcDateSize(stepList(CLOCK_SIZES, SM.hcDateSize(), d)); applyHomeClockVisuals(); }},
+      {label: 'Espessura da data', value: clockDateWeightLabel(SM.hcDateWeight()),
+        step: function (d) { SM.setHcFollowStandby(false); SM.setHcDateWeight(stepList([300, 500, 600, 700, 800], SM.hcDateWeight(), d)); applyHomeClockVisuals(); }}
+    ];
+  }
+  function openHomeClockSettings() {
+    settingsPage = 'homeclock';
+    st.row = 0;
+    renderSettings();
+  }
+  function closeHomeClockSettings() {
+    settingsPage = '';
+    renderSettings();
+    for (var i = 0; i < rowsNow.length; i++) if (rowsNow[i].hcCustom) st.row = i;
+    updateFocus();
+  }
+
+  function formatHomeClockTime(d) {
+    var base = formatDate('format|h:mm', d.getTime());
+    if (window.StandbyMgr && window.StandbyMgr.homeClockEffective().seconds) {
+      var sec = d.getSeconds();
+      return base + ':' + (sec < 10 ? '0' : '') + sec;
+    }
+    return base;
+  }
+
+  function stopHomeSecTicker() {
+    clearInterval(homeSecTimer);
+    homeSecTimer = 0;
+  }
+
+  function startHomeSecTicker() {
+    stopHomeSecTicker();
+    if (!window.StandbyMgr || !window.StandbyMgr.homeClockEffective().seconds) return;
+    if (document.hidden || saverOn || ambientOn || ecoOn || !hasClass(body, 'no-picks')) return;
+    homeSecTimer = setInterval(function () {
+      if (document.hidden || saverOn || ambientOn || ecoOn || !hasClass(body, 'no-picks')) { stopHomeSecTicker(); return; }
+      var c = $('clock');
+      if (c && c.firstChild) c.firstChild.textContent = formatHomeClockTime(new Date());
+    }, 1000);
+  }
+
+  function applyHomeClockVisuals() {
+    var c = $('clock');
+    if (!c || !window.StandbyMgr) return;
+    var cfg = window.StandbyMgr.homeClockEffective();
+    var cls = [
+      'hc-custom',
+      'hc-style-' + cfg.style,
+      'hc-fnt-' + cfg.font,
+      'hc-sz-' + cfg.size,
+      'hc-dsz-' + cfg.dateSize,
+      'hc-pos-' + cfg.pos
+    ];
+    if (!cfg.show) cls.push('hc-hide');
+    if (!cfg.date) cls.push('hc-no-date');
+    c.className = cls.join(' ');
+
+    var night = hasClass(body, 'night');
+    var col = cfg.color === 'auto' ? (night ? '#F5F5F7' : '#1D1D1F') : cfg.color;
+    var stroke = cfg.stroke || 0;
+    var sCol = cfg.strokeColor || '#000000';
+    var shMode = cfg.shadow || 'soft';
+    var op = (cfg.opacity || 100) / 100;
+    var accent = stroke > 0 ? sCol : col;
+
+    c.style.color = col;
+    c.style.opacity = String(op);
+    if (cfg.style === 'neon') {
+      c.style.borderColor = accent;
+      c.style.boxShadow = '0 0 28px ' + accent + ', inset 0 0 12px rgba(255,255,255,.12)';
+    } else {
+      c.style.borderColor = '';
+      c.style.boxShadow = '';
+    }
+
+    var sh = 'none';
+    if (shMode === 'soft') sh = night ? '0 3px 14px rgba(0,0,0,.74)' : '0 2px 10px rgba(255,255,255,.55)';
+    else if (shMode === 'strong') sh = '0 6px 24px rgba(0,0,0,.95), 0 2px 5px rgba(0,0,0,.95)';
+    else if (shMode === 'glow') sh = '0 0 20px ' + col + ', 0 0 40px ' + accent;
+
+    var timeEl = c.querySelector('.time');
+    var dateEl = c.querySelector('.date');
+    if (timeEl) {
+      timeEl.style.color = col;
+      timeEl.style.fontWeight = clockTimeWeight(cfg.font, cfg.bold);
+      timeEl.style.webkitTextStroke = stroke > 0 ? (stroke + 'px ' + sCol) : '0px transparent';
+      timeEl.style.textShadow = sh;
+      timeEl.textContent = formatHomeClockTime(new Date());
+    }
+    if (dateEl) {
+      dateEl.style.color = col;
+      dateEl.style.opacity = '1';
+      dateEl.style.fontWeight = String(cfg.dateWeight || 700);
+      dateEl.style.webkitTextStroke = '0px transparent';
+      var dRadius = stroke > 0 ? (stroke <= 1 ? 1 : stroke <= 2 ? 1.5 : stroke <= 4 ? 2 : 2.5) : 0;
+      var dOut = outerOutlineShadow(dRadius, sCol);
+      var dSh = shMode === 'soft' ? (night ? '0 2px 8px rgba(0,0,0,.7)' : '0 1px 6px rgba(255,255,255,.55)')
+        : shMode === 'strong' ? '0 3px 12px rgba(0,0,0,.92)'
+        : shMode === 'glow' ? ('0 0 12px ' + col + ', 0 0 22px ' + accent) : 'none';
+      dateEl.style.textShadow = dOut ? (dSh !== 'none' ? (dOut + ', ' + dSh) : dOut) : dSh;
+    }
+    startHomeSecTicker();
   }
 
   function homeModeLabel(m) {
@@ -779,6 +960,12 @@
     }
   }
 
+  function fastMediaSrc(p, SM) {
+    // Prefer direct cached LAN URL when online (off-thread decoding, zero giant base64 strings on main thread!)
+    if (SM && SM.isOnline() && p.remoteUrl) return p.remoteUrl;
+    return p.src || p.remoteUrl || '';
+  }
+
   function homeBgMediaList() {
     if (!window.StandbyMgr) return [];
     var SM = window.StandbyMgr;
@@ -789,7 +976,7 @@
         for (var i = 0; i < mine.length; i++) {
           if (mine[i].id === pin) {
             var p = mine[i];
-            return [{ id: p.id, kind: p.kind || 'image', src: p.kind === 'video' ? (SM.isOnline() && p.remoteUrl ? p.remoteUrl : p.src) : (p.src || p.remoteUrl) }];
+            return [{ id: p.id, kind: p.kind || 'image', src: fastMediaSrc(p, SM) }];
           }
         }
       }
@@ -797,7 +984,7 @@
         return {
           id: p.id,
           kind: p.kind || 'image',
-          src: p.kind === 'video' ? (SM.isOnline() && p.remoteUrl ? p.remoteUrl : p.src) : (p.src || p.remoteUrl)
+          src: fastMediaSrc(p, SM)
         };
       });
     }
@@ -847,7 +1034,7 @@
       var nextIdx = homeBgFront === 0 ? 1 : 0;
       var back = slides[nextIdx], front = slides[homeBgFront];
       clearSlideVideos(back);
-      fillSlide(back, item);
+      fillSlide(back, item, SM && SM.wallpaperFit() === 'cover');
       applyHomeBgTheme();
       setTimeout(function () {
         if (!homeBgRunning) return;
@@ -885,7 +1072,7 @@
       {label: 'Tela inicial', value: homeModeLabel(SM.homeMode()),
         step: function (d) {
           SM.setHomeMode(stepList(['standby', 'picks', 'both'], SM.homeMode(), d));
-          cards = []; renderCards(); updateHomeBg(true);
+          cards = []; renderCards(); updateHomeBg(true); applyHomeClockVisuals();
         }},
       {label: 'Mídia do Wallpaper', value: wpPinLabel(),
         step: function (d) {
@@ -938,7 +1125,9 @@
         step: function (d) { if (d >= 0) openWallpaperSettings(); }},
       {label: 'Fotos, Vídeos e Wallpaper (QR)', value: cnt ? (cnt + (cnt === 1 ? ' item' : ' itens')) : 'Configurar', opens: true, standbyQr: true,
         step: function (d) { if (d >= 0) openStandbyQR(); }},
-      {label: 'Personalizar Relógio', value: clockStyleLabel(SM.clockStyle()) + ' · ' + colorName(TEXT_PALETTE, SM.clockColor()), opens: true, clockCustom: true,
+      {label: 'Relógio da Área de Trabalho', value: SM.hcFollowStandby() ? 'Igual ao Standby' : clockFontLabel(SM.hcFont()), opens: true, hcCustom: true,
+        step: function (d) { if (d >= 0) openHomeClockSettings(); }},
+      {label: 'Relógio do Standby', value: clockStyleLabel(SM.clockStyle()) + ' · ' + colorName(TEXT_PALETTE, SM.clockColor()), opens: true, clockCustom: true,
         step: function (d) { if (d >= 0) openClockSettings(); }},
       {label: 'Modo do Standby', value: standbyModeLabel(SM.mode()),
         step: function (d) { SM.setMode(stepList(['custom', 'picks', 'clock'], SM.mode(), d)); }},
@@ -1112,6 +1301,7 @@
       'clk-' + SM.clockStyle(),
       'fnt-' + SM.clockFont(),
       'sz-' + SM.clockSize(),
+      'dsz-' + SM.clockDateSize(),
       'pos-' + SM.clockPos()
     ];
     if (!SM.showClock()) cls.push('no-clock');
@@ -1143,12 +1333,20 @@
       }
       var timeEl = clk.querySelector('.time') || clk;
       var dateEl = node.querySelector('.date');
+      timeEl.style.color = col;
+      timeEl.style.fontWeight = clockTimeWeight(SM.clockFont(), SM.clockBold());
       timeEl.style.webkitTextStroke = stroke > 0 ? (stroke + 'px ' + sCol) : '0px transparent';
       timeEl.style.textShadow = sh;
       if (dateEl) {
-        var dStroke = stroke > 0 ? Math.max(1, Math.round(stroke * 0.45)) : 0;
-        dateEl.style.webkitTextStroke = dStroke > 0 ? (dStroke + 'px ' + sCol) : '0px transparent';
-        dateEl.style.textShadow = sh;
+        // Explicit 100% solid color so home.css's rgba(255,255,255,0.82) NEVER lets dark shadow bleed through the letters!
+        dateEl.style.color = col;
+        dateEl.style.opacity = '1';
+        dateEl.style.fontWeight = String(SM.clockDateWeight() || 700);
+        dateEl.style.webkitTextStroke = '0px transparent';
+        var dRadius = stroke > 0 ? (stroke <= 1 ? 1 : stroke <= 2 ? 1.5 : stroke <= 4 ? 2 : 2.5) : 0;
+        var dOut = outerOutlineShadow(dRadius, sCol);
+        var dSh = shMode === 'soft' ? '0 2px 8px rgba(0,0,0,.7)' : shMode === 'strong' ? '0 3px 12px rgba(0,0,0,.92)' : shMode === 'glow' ? ('0 0 12px ' + col + ', 0 0 22px ' + accent) : 'none';
+        dateEl.style.textShadow = dOut ? (dSh !== 'none' ? (dOut + ', ' + dSh) : dOut) : dSh;
       }
     }
   }
@@ -1176,7 +1374,7 @@
           return {
             custom: true,
             kind: p.kind || 'image',
-            src: p.kind === 'video' ? (SM.isOnline() && p.remoteUrl ? p.remoteUrl : p.src) : (p.src || p.remoteUrl),
+            src: fastMediaSrc(p, SM),
             title: ''
           };
         });
@@ -1190,7 +1388,7 @@
     return localPicks.slice(0, 24).map(function (p) { return { custom: false, kind: 'image', backdrop: p.backdrop, title: p.title, app: p.app, source: 'local' }; });
   }
 
-  function fillSlide(slideEl, p) {
+  function fillSlide(slideEl, p, wantCover) {
     slideEl.innerHTML = '';
     if (!p) return;
     var url = p.src ? p.src : Data.image(p.backdrop, 'original');
@@ -1207,14 +1405,27 @@
       slideEl.appendChild(vid);
       try { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
     } else {
-      var bg = document.createElement('img');
-      bg.className = 'blurbg';
-      bg.alt = '';
-      bg.src = url;
-      slideEl.appendChild(bg);
+      // Zero GPU blur shader cost: only build a tiny 64x36 pre-blurred canvas backdrop when in 'contain' mode!
+      var bgCanvas = null;
+      if (!wantCover) {
+        bgCanvas = document.createElement('canvas');
+        bgCanvas.className = 'blurbg';
+        bgCanvas.width = 64;
+        bgCanvas.height = 36;
+        slideEl.appendChild(bgCanvas);
+      }
       var img = document.createElement('img');
       img.className = 'main';
       img.alt = '';
+      try { img.decoding = 'async'; } catch (e) {}
+      if (bgCanvas) {
+        img.onload = function () {
+          try {
+            var ctx = bgCanvas.getContext('2d');
+            if (ctx) ctx.drawImage(img, 0, 0, 64, 36);
+          } catch (e) {}
+        };
+      }
       img.src = url;
       slideEl.appendChild(img);
     }
@@ -1250,6 +1461,7 @@
     var mediaDuration = SM ? SM.mediaDurationMs() : 180000;
     saverOn = true; updateFPS();
     stopHomeBg();
+    stopHomeSecTicker();
     setTVScreenSaver(false);
     saverPick = null;
     var s = $('saver');
@@ -1273,7 +1485,7 @@
       var delay = photoInterval;
       if (p) {
         clearSlideVideos(back);
-        fillSlide(back, p);
+        fillSlide(back, p, SM && SM.fitMode() === 'cover');
         clock.children[2].textContent = p.custom ? (p.title || '') : I18N.name(p.title || '');
         saverPick = p.custom ? null : p;
         var target = (!p.custom && Prefs.saverWatch()) ? pickTarget(p) : null;
@@ -1541,6 +1753,7 @@
 
   /** The focused pick's photo as the background: drawn tiny and stretched, it's already as soft as a heavy blur. */
   function backdrop(url) {
+    if (homeUsesStandbyBg()) return;
     if (url === bgUrl) return;
     bgUrl = url;
     var next = bgFront === 'bgA' ? 'bgB' : 'bgA';
@@ -1581,7 +1794,8 @@
 
   function renderClock() {
     var d = new Date(), c = $('clock');
-    c.firstChild.textContent = formatDate('format|h:mm', d.getTime());
+    c.firstChild.textContent = formatHomeClockTime(d);
+    applyHomeClockVisuals();
     c.lastChild.textContent = formatDate('format|EEEE, MMMM d', d.getTime());
     $('smallclock').textContent = c.firstChild.textContent;
     placeButtons();   // 9:59 to 10:00: the small clock got wider
@@ -1916,6 +2130,7 @@
   function settingRows() {
     if (settingsPage === 'quotes') return quoteRows();
     if (settingsPage === 'clock') return clockSettingsRows();
+    if (settingsPage === 'homeclock') return homeClockSettingsRows();
     if (settingsPage === 'wallpaper') return wallpaperSettingsRows();
     var unit = Prefs.temperature(), theme = Prefs.theme(), clock = Prefs.clockFormat();
     var auto = tr('Automatic'), picked = pickedLanguage();
@@ -2116,7 +2331,7 @@
     box.innerHTML = '';
     var title = el('div', 'title', box);
     sym('settings', title);
-    title.appendChild(document.createTextNode(settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Personalizar Relógio' : settingsPage === 'wallpaper' ? 'Personalizar Wallpaper' : tr('Home Settings')));
+    title.appendChild(document.createTextNode(settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Relógio do Standby' : settingsPage === 'homeclock' ? 'Relógio da Área de Trabalho' : settingsPage === 'wallpaper' ? 'Personalizar Wallpaper' : tr('Home Settings')));
     var list = el('div', 'list', box), holder = el('div', 'rows', list);
     rowsNow = settingRows();
     list.style.height = Math.min(rowsNow.length, 7) * 78 + 'px';
@@ -2929,6 +3144,7 @@
     if (st.zone === Z.ABOUT) { closeAbout(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'quotes') { closeQuotes(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'clock') { closeClockSettings(); return; }
+    if (st.zone === Z.SETTINGS && settingsPage === 'homeclock') { closeHomeClockSettings(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'wallpaper') { closeWallpaperSettings(); return; }
     if (sheetOpen()) { closeSheets(); return; }
     if (st.zone === Z.DRAWER) { closeDrawer(); return; }
@@ -2980,6 +3196,7 @@
     var night = Data.isNight(Date.now());
     setClass(body, 'night', night);
     applyHomeBgTheme();
+    applyHomeClockVisuals();
     if (night === lastNight) return;
     lastNight = night;
     document.documentElement.style.background = night ? '#0B0B0D' : '';
@@ -3071,6 +3288,7 @@
     stopSaverVideos();
     setClass($('saver'), 'on', false);
     updateHomeBg(false);
+    startHomeSecTicker();
   }
 
   // MARK: - The clock screensaver: a clock, the date and the weather, drifting slowly for OLED panels
@@ -3089,6 +3307,7 @@
     el('div', 'cond', side);
     ambientOn = true;updateFPS();
     stopHomeBg();
+    stopHomeSecTicker();
     setTVScreenSaver(false);
     applyClockVisuals(a);
     startClockSecTicker();
@@ -3115,6 +3334,7 @@
     clearInterval(ambientTimer);
     clearInterval(clockSecTimer); clockSecTimer = 0;
     updateHomeBg(false);
+    startHomeSecTicker();
     setClass($('ambient'), 'on', false);
   }
 
@@ -3256,9 +3476,9 @@
     // relaunch) shows the home screen, never a screensaver that started while the app was out of sight.
     hideSaver();
     hideAmbient();
-    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();checkSelfHomeReturn();return;}
+    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();checkSelfHomeReturn();return;}
     clearTimeout(selfHomeGuard1); clearTimeout(selfHomeGuard2);
-    idleAt = Date.now(); setTVScreenSaver(false); updateHomeBg(false); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    idleAt = Date.now(); setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
     loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); Data.refresh(); });
@@ -3270,12 +3490,15 @@
   $('qrSyncBtn').onclick=function(){standbyBtn=1;actStandbyQR();};
   $('qrEditBtn').onclick=function(){standbyBtn=2;actStandbyQR();};
   setTVScreenSaver(false);
+  var lastHomePicks = homeShowsPicks();
   if (window.StandbyMgr) {
     window.StandbyMgr.onChange(function () {
       if (standbyOpen) renderStandbyQR();
       if (st.zone === Z.SETTINGS) renderSettings();
-      cards = []; renderCards();
+      var nowPicks = homeShowsPicks();
+      if (nowPicks !== lastHomePicks) { lastHomePicks = nowPicks; cards = []; renderCards(); }
       updateHomeBg(false);
+      applyHomeClockVisuals();
       if (saverOn) { applyClockVisuals($('saver')); startClockSecTicker(); var sc=$('saver').querySelector('.clock'); if(sc)tickSaverClock(sc); }
       if (ambientOn) { applyClockVisuals($('ambient')); startClockSecTicker(); tickAmbient(); }
     });
@@ -3287,7 +3510,7 @@
     });
     setInterval(function () {
       if (!document.hidden && !standbyOpen && !ecoOn) window.StandbyMgr.sync(false);
-    }, 15000);
+    }, 20000);
   }
   I18N.set(Prefs.language());
   direction();
@@ -3306,6 +3529,7 @@
   loadApps(function () {
     renderAll();
     updateHomeBg(true);
+    applyHomeClockVisuals();
     restInDrawer();
     Data.refresh();
   });

@@ -31,6 +31,7 @@ window.StandbyMgr = (function () {
     showClock: true,
     clockStyle: 'glass',
     clockFont: 'modern',
+    clockBold: false,
     clockSize: 'medium',
     clockPos: 'bl',
     clockColor: '#FFFFFF',
@@ -39,7 +40,25 @@ window.StandbyMgr = (function () {
     clockShadow: 'soft',
     clockOpacity: 100,
     clockSeconds: false,
-    clockDate: true
+    clockDate: true,
+    clockDateSize: 'medium',
+    clockDateWeight: 700,
+    hcFollowStandby: false,
+    hcShow: true,
+    hcStyle: 'none',
+    hcFont: 'modern',
+    hcBold: false,
+    hcSize: 'medium',
+    hcPos: 'ml',
+    hcColor: 'auto',
+    hcStroke: 0,
+    hcStrokeColor: '#000000',
+    hcShadow: 'soft',
+    hcOpacity: 100,
+    hcSeconds: false,
+    hcDate: true,
+    hcDateSize: 'medium',
+    hcDateWeight: 700
   };
   var serverUrl = DEFAULT_SERVER;
   var items = [];
@@ -78,7 +97,8 @@ window.StandbyMgr = (function () {
     if (typeof obj.showClock === 'boolean') prefs.showClock = obj.showClock;
     if (/^(glass|dark|none|outline|pill|neon)$/.test(obj.clockStyle)) prefs.clockStyle = obj.clockStyle;
     if (/^(modern|serif|mono|bold|thin|round)$/.test(obj.clockFont)) prefs.clockFont = obj.clockFont;
-    if (/^(small|medium|large|xlarge)$/.test(obj.clockSize)) prefs.clockSize = obj.clockSize;
+    if (typeof obj.clockBold === 'boolean') prefs.clockBold = obj.clockBold;
+    if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.clockSize)) prefs.clockSize = obj.clockSize;
     if (/^(bl|br|tl|tr|center)$/.test(obj.clockPos)) prefs.clockPos = obj.clockPos;
     if (obj.clockColor !== undefined) prefs.clockColor = normHex(obj.clockColor, prefs.clockColor);
     if (typeof obj.clockStroke === 'number' && obj.clockStroke >= 0 && obj.clockStroke <= 10) prefs.clockStroke = obj.clockStroke;
@@ -87,6 +107,24 @@ window.StandbyMgr = (function () {
     if (typeof obj.clockOpacity === 'number' && obj.clockOpacity >= 20 && obj.clockOpacity <= 100) prefs.clockOpacity = obj.clockOpacity;
     if (typeof obj.clockSeconds === 'boolean') prefs.clockSeconds = obj.clockSeconds;
     if (typeof obj.clockDate === 'boolean') prefs.clockDate = obj.clockDate;
+    if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.clockDateSize)) prefs.clockDateSize = obj.clockDateSize;
+    if (typeof obj.clockDateWeight === 'number' && [300, 500, 600, 700, 800].indexOf(obj.clockDateWeight) >= 0) prefs.clockDateWeight = obj.clockDateWeight;
+    if (typeof obj.hcFollowStandby === 'boolean') prefs.hcFollowStandby = obj.hcFollowStandby;
+    if (typeof obj.hcShow === 'boolean') prefs.hcShow = obj.hcShow;
+    if (/^(none|glass|dark|outline|pill|neon)$/.test(obj.hcStyle)) prefs.hcStyle = obj.hcStyle;
+    if (/^(modern|serif|mono|bold|thin|round)$/.test(obj.hcFont)) prefs.hcFont = obj.hcFont;
+    if (typeof obj.hcBold === 'boolean') prefs.hcBold = obj.hcBold;
+    if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.hcSize)) prefs.hcSize = obj.hcSize;
+    if (/^(tl|tc|ml|center|mr|bl|br)$/.test(obj.hcPos)) prefs.hcPos = obj.hcPos;
+    if (obj.hcColor !== undefined) prefs.hcColor = obj.hcColor === 'auto' ? 'auto' : normHex(obj.hcColor, prefs.hcColor);
+    if (typeof obj.hcStroke === 'number' && obj.hcStroke >= 0 && obj.hcStroke <= 10) prefs.hcStroke = obj.hcStroke;
+    if (obj.hcStrokeColor !== undefined) prefs.hcStrokeColor = normHex(obj.hcStrokeColor, prefs.hcStrokeColor);
+    if (/^(none|soft|strong|glow)$/.test(obj.hcShadow)) prefs.hcShadow = obj.hcShadow;
+    if (typeof obj.hcOpacity === 'number' && obj.hcOpacity >= 20 && obj.hcOpacity <= 100) prefs.hcOpacity = obj.hcOpacity;
+    if (typeof obj.hcSeconds === 'boolean') prefs.hcSeconds = obj.hcSeconds;
+    if (typeof obj.hcDate === 'boolean') prefs.hcDate = obj.hcDate;
+    if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(obj.hcDateSize)) prefs.hcDateSize = obj.hcDateSize;
+    if (typeof obj.hcDateWeight === 'number' && [300, 500, 600, 700, 800].indexOf(obj.hcDateWeight) >= 0) prefs.hcDateWeight = obj.hcDateWeight;
   }
 
   try {
@@ -420,8 +458,10 @@ window.StandbyMgr = (function () {
     setClockStyle: function (v) { if (/^(glass|dark|none|outline|pill|neon)$/.test(v)) { prefs.clockStyle = v; savePrefs(); } },
     clockFont: function () { return prefs.clockFont; },
     setClockFont: function (v) { if (/^(modern|serif|mono|bold|thin|round)$/.test(v)) { prefs.clockFont = v; savePrefs(); } },
+    clockBold: function () { return prefs.clockBold === true; },
+    setClockBold: function (on) { prefs.clockBold = !!on; savePrefs(); },
     clockSize: function () { return prefs.clockSize; },
-    setClockSize: function (v) { if (/^(small|medium|large|xlarge)$/.test(v)) { prefs.clockSize = v; savePrefs(); } },
+    setClockSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.clockSize = v; savePrefs(); } },
     clockPos: function () { return prefs.clockPos; },
     setClockPos: function (v) { if (/^(bl|br|tl|tr|center)$/.test(v)) { prefs.clockPos = v; savePrefs(); } },
     clockColor: function () { return prefs.clockColor; },
@@ -437,6 +477,62 @@ window.StandbyMgr = (function () {
     clockSeconds: function () { return prefs.clockSeconds === true; },
     setClockSeconds: function (on) { prefs.clockSeconds = !!on; savePrefs(); },
     clockDate: function () { return prefs.clockDate !== false; },
-    setClockDate: function (on) { prefs.clockDate = !!on; savePrefs(); }
+    setClockDate: function (on) { prefs.clockDate = !!on; savePrefs(); },
+    clockDateSize: function () { return prefs.clockDateSize; },
+    setClockDateSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.clockDateSize = v; savePrefs(); } },
+    clockDateWeight: function () { return prefs.clockDateWeight; },
+    setClockDateWeight: function (v) { if ([300, 500, 600, 700, 800].indexOf(v) >= 0) { prefs.clockDateWeight = v; savePrefs(); } },
+    hcFollowStandby: function () { return prefs.hcFollowStandby === true; },
+    setHcFollowStandby: function (on) { prefs.hcFollowStandby = !!on; savePrefs(); },
+    hcShow: function () { return prefs.hcShow !== false; },
+    setHcShow: function (on) { prefs.hcShow = !!on; savePrefs(); },
+    hcStyle: function () { return prefs.hcStyle; },
+    setHcStyle: function (v) { if (/^(none|glass|dark|outline|pill|neon)$/.test(v)) { prefs.hcStyle = v; savePrefs(); } },
+    hcFont: function () { return prefs.hcFont; },
+    setHcFont: function (v) { if (/^(modern|serif|mono|bold|thin|round)$/.test(v)) { prefs.hcFont = v; savePrefs(); } },
+    hcBold: function () { return prefs.hcBold === true; },
+    setHcBold: function (on) { prefs.hcBold = !!on; savePrefs(); },
+    hcSize: function () { return prefs.hcSize; },
+    setHcSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.hcSize = v; savePrefs(); } },
+    hcPos: function () { return prefs.hcPos; },
+    setHcPos: function (v) { if (/^(tl|tc|ml|center|mr|bl|br)$/.test(v)) { prefs.hcPos = v; savePrefs(); } },
+    hcColor: function () { return prefs.hcColor; },
+    setHcColor: function (v) { prefs.hcColor = v === 'auto' ? 'auto' : normHex(v, prefs.hcColor); savePrefs(); },
+    hcStroke: function () { return prefs.hcStroke; },
+    setHcStroke: function (v) { if (typeof v === 'number' && v >= 0 && v <= 10) { prefs.hcStroke = v; savePrefs(); } },
+    hcStrokeColor: function () { return prefs.hcStrokeColor; },
+    setHcStrokeColor: function (v) { prefs.hcStrokeColor = normHex(v, prefs.hcStrokeColor); savePrefs(); },
+    hcShadow: function () { return prefs.hcShadow; },
+    setHcShadow: function (v) { if (/^(none|soft|strong|glow)$/.test(v)) { prefs.hcShadow = v; savePrefs(); } },
+    hcOpacity: function () { return prefs.hcOpacity; },
+    setHcOpacity: function (v) { if (typeof v === 'number' && v >= 20 && v <= 100) { prefs.hcOpacity = v; savePrefs(); } },
+    hcSeconds: function () { return prefs.hcSeconds === true; },
+    setHcSeconds: function (on) { prefs.hcSeconds = !!on; savePrefs(); },
+    hcDate: function () { return prefs.hcDate !== false; },
+    setHcDate: function (on) { prefs.hcDate = !!on; savePrefs(); },
+    hcDateSize: function () { return prefs.hcDateSize; },
+    setHcDateSize: function (v) { if (/^(xxs|xs|small|medium|ml|large|xlarge|xxl)$/.test(v)) { prefs.hcDateSize = v; savePrefs(); } },
+    hcDateWeight: function () { return prefs.hcDateWeight; },
+    setHcDateWeight: function (v) { if ([300, 500, 600, 700, 800].indexOf(v) >= 0) { prefs.hcDateWeight = v; savePrefs(); } },
+    homeClockEffective: function () {
+      var f = prefs.hcFollowStandby === true;
+      return {
+        show: prefs.hcShow !== false,
+        pos: prefs.hcPos,
+        style: f ? prefs.clockStyle : prefs.hcStyle,
+        font: f ? prefs.clockFont : prefs.hcFont,
+        bold: f ? (prefs.clockBold === true) : (prefs.hcBold === true),
+        size: f ? prefs.clockSize : prefs.hcSize,
+        color: f ? prefs.clockColor : prefs.hcColor,
+        stroke: f ? prefs.clockStroke : prefs.hcStroke,
+        strokeColor: f ? prefs.clockStrokeColor : prefs.hcStrokeColor,
+        shadow: f ? prefs.clockShadow : prefs.hcShadow,
+        opacity: f ? prefs.clockOpacity : prefs.hcOpacity,
+        seconds: f ? (prefs.clockSeconds === true) : (prefs.hcSeconds === true),
+        date: f ? (prefs.clockDate !== false) : (prefs.hcDate !== false),
+        dateSize: f ? prefs.clockDateSize : prefs.hcDateSize,
+        dateWeight: f ? prefs.clockDateWeight : prefs.hcDateWeight
+      };
+    }
   };
 })();

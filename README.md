@@ -6,7 +6,7 @@ E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjung
 
 - **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear e desfoque.
 - **Stand-by:** mostra suas mídias no modo de espera, com economia de energia e configurações salvas automaticamente.
-- **Relógio do stand-by:** personalização de fonte, tamanho, posição, cor, contorno, sombra e estilo de fundo.
+- **Relógios:** o da tela inicial e o do stand-by podem ser personalizados separados (fonte, negrito, tamanho, posição, cor, contorno, sombra e fundo).
 
 ## Como rodar e personalizar pelo site
 
@@ -22,7 +22,7 @@ Com o servidor rodando, abra esse endereço no navegador (ou leia o **QR Code** 
 
 - **Fotos, GIFs e vídeos:** envia pelo botão do topo sem perder qualidade. Na galeria, dá pra clicar na estrela (`★`) pra fixar uma mídia na tela inicial ou deixar passando todas.
 - **Wallpaper da tela inicial:** escolhe slideshow ou mídia fixa, ajuste na tela, escurecer/clarear e desfoque, vendo a prévia ali mesmo.
-- **Relógio do stand-by:** muda fonte, tamanho, cor, contorno, sombra, posição e estilo de fundo com prévia ao vivo.
+- **Relógios (Home e Stand-by):** muda fonte, tamanho, cor, contorno, sombra, posição e estilo de fundo com prévia ao vivo.
 - **Stand-by e energia:** ajusta o tempo pra entrar em stand-by, duração dos vídeos/GIFs e economia de energia.
 
 ## Créditos
