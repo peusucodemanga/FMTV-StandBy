@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Free My TV</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<script>
+  // The look the home screen last had, before anything is drawn, so a night start doesn't flash the day one first.
+  try {
+    if (localStorage.getItem('fmtv.night') === 'true') {
+      document.documentElement.style.background = '#0B0B0D';
+      document.body.className = 'night';
+    }
+  } catch (e) {}
+</script>
+<div id="stage">
+  <div id="sky" class="layer">
+    <div class="grad day"></div>
+    <div class="grad night"></div>
+    <canvas id="bgA" width="48" height="27"></canvas>
+    <canvas id="bgB" width="48" height="27"></canvas>
+    <div class="veil"></div>
+    <div class="lift"></div>
+  </div>
+  <div id="home" class="layer">
+    <div id="top" class="layer">
+      <h1 id="title"></h1>
+      <div id="tabs"></div>
+      <div id="quotes"></div>
+      <div id="buttons"></div>
+      <div id="smallclock"></div>
+      <div id="cards"></div>
+      <div id="clock"><span class="time"></span><span class="date"></span></div>
+    </div>
+    <div id="platter"></div>
+    <div id="tiles"></div>
+  </div>
+  <div id="perf">
+  <section id="frameBox">
+    <div class="ftitle">Free My TV <span id="perfArrow">↓ Detalhes</span></div>
+    <div class="frameValue"><strong id="appFrames">–</strong> FPS</div>
+    <div class="fdetail"><div id="frameBars"></div>
+      <div id="metrics"><span id="appTime">Medindo…</span><span id="appLow"></span></div>
+      <p>Mede a atualização desta interface. Vídeos, jogos e entradas HDMI têm taxas próprias.</p>
+      <div class="returnFrame">↑ Voltar aos atalhos</div>
+    </div>
+  </section>
+</div>
+<div id="choice"><div id="pickBox">
+  <div id="pickPhoto"></div>
+  <div class="pickBody">
+    <h2 id="pickTitle"></h2><div id="pickMeta"></div>
+    <div id="goService"></div><div id="saveLocal"></div>
+    <div id="pickHint"></div>
+  </div>
+</div></div>
+<div id="standbyqr"><div id="qrBox">
+  <div class="qrHead">
+    <div>
+      <h2>Fotos do Standby (QR Code)</h2>
+      <div id="qrStatus" class="qrStatus">Verificando servidor local…</div>
+    </div>
+    <div class="qrBackHint">Voltar fecha</div>
+  </div>
+  <div class="qrBody">
+    <div class="qrLeft">
+      <div class="qrFrame"><canvas id="qrCanvas" width="280" height="280"></canvas></div>
+      <div id="qrUrl" class="qrUrl"></div>
+    </div>
+    <div class="qrRight">
+      <ol class="qrSteps">
+        <li>Conecte o celular no mesmo Wi-Fi da TV e escaneie o QR Code.</li>
+        <li>Envie, ordene ou remova fotos diretamente pelo navegador do celular.</li>
+        <li>A TV salva uma cópia local para o Standby funcionar mesmo com o PC desligado.</li>
+      </ol>
+      <div id="qrThumbs" class="qrThumbs"></div>
+      <div id="qrServerBox" class="qrServerBox">
+        <input id="qrServerInput" type="text" autocomplete="off" spellcheck="false" placeholder="http://192.168.0.26:8765">
+        <div class="qrServerHint">OK salva o endereço · Voltar cancela</div>
+      </div>
+      <div class="qrActions">
+        <div id="qrTestBtn" class="qrBtn">▶ Testar Standby</div>
+        <div id="qrSyncBtn" class="qrBtn">↻ Sincronizar</div>
+        <div id="qrEditBtn" class="qrBtn">✎ Alterar IP</div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+  <div id="drawer" class="layer"></div>
+  <div id="apps" class="layer sheet"><h2></h2><div class="grid"></div></div>
+  <div id="settings" class="layer sheet"><div class="box"></div></div>
+  <div id="shelfedit" class="layer sheet"><div class="box"></div></div>
+  <div id="langpick" class="layer sheet"><div class="box"></div></div>
+  <div id="citypick" class="layer sheet"><div class="box"></div></div>
+  <div id="keypick" class="layer sheet"><div class="box"></div></div>
+  <div id="about" class="layer sheet"><div class="box"></div></div>
+  <div id="dim" class="layer"></div>
+  <div id="ambient" class="layer"></div>
+  <div id="saver" class="layer"></div>
+  <div id="toast"></div>
+</div>
+<script src="config.js"></script>
+<script src="coins.js"></script>
+<script src="i18n.js"></script>
+<script src="strings.js"></script>
+<script src="tv.js"></script>
+<script src="zones.js"></script>
+<script src="sha256.js"></script>
+<script src="trakt.js"></script>
+<script src="jellyfin.js"></script>
+<script src="data.js"></script>
+<script src="qrcode.js"></script>
+<script src="standby-defaults.js"></script>
+<script src="standby.js"></script>
+<script src="catalogo.js"></script>
+<script src="home.js"></script>
+</body>
+</html>

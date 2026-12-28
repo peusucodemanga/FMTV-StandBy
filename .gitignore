@@ -17,3 +17,12 @@ __pycache__/
 # macOS
 .DS_Store
 tools/.i18n-cache.json
+
+# Samsung H5000F / FMTV-StandBy local runtime data, secrets and binaries
+standby-photos/
+*.p12
+*.exe
+*.dll
+.secrets.json
+tools/go-librespot/data/
+*.pyc
