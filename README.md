@@ -7,7 +7,7 @@ E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjung
 - **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear e desfoque.
 - **Stand-by:** mostra suas mídias com atalhos no controle (`↑` / `↓` troca a imagem e `←` / `→` muda o brilho).
 - **Relógios:** o da tela inicial e o do stand-by podem ser personalizados separados (fonte, negrito, tamanho, posição, cor, contorno, sombra e fundo).
-- **Extras:** economia de energia e auto-desligar depois de um tempo sem uso.
+- **Extras:** economia de energia, auto-desligar, botão Home travado no launcher (com acesso ao Hub da Samsung nas configurações) e botão `0` pra caixinha do Spotify.
 
 ## Como rodar e personalizar pelo site
 

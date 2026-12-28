@@ -883,7 +883,7 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
   background:rgba(8,11,18,.86); box-shadow:0 2vh 4vh rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.14);
 }
 #saver.native-fs.clk-none .clock {
-  background:transparent; box-shadow:none !important; border:0; padding:0;
+  background:transparent; box-shadow:none !important; border:0; border-radius:0; padding:0;
 }
 #saver.native-fs.clk-outline .clock {
   background:rgba(0,0,0,.18); box-shadow:none !important; border:2px solid rgba(255,255,255,.72);
@@ -1037,7 +1037,7 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 /* Customizable Home / Desktop Clock (#clock inside #top, 1920x1080 stage) */
 .no-picks #clock.hc-custom {
   display:inline-flex !important; flex-direction:column; align-items:flex-start;
-  width:auto; white-space:nowrap; border-radius:38px; padding:0; contain:layout style paint;
+  width:auto; white-space:nowrap; border-radius:38px; padding:0; overflow:visible; contain:layout style;
   left:76px; right:auto; top:270px; bottom:auto; -webkit-transform:none; transform:none; text-align:left;
 }
 .no-picks #clock.hc-custom.hc-hide { display:none !important; }
@@ -1052,7 +1052,7 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 #clock.hc-custom.hc-no-date .date { display:none !important; }
 
 /* Home Clock Styles / Backgrounds */
-#clock.hc-custom.hc-style-none { background:transparent; border:0; box-shadow:none !important; padding:0; }
+#clock.hc-custom.hc-style-none { background:transparent; border:0; border-radius:0; box-shadow:none !important; padding:0; }
 #clock.hc-custom.hc-style-glass {
   padding:28px 46px 32px;
   background:linear-gradient(rgba(255,255,255,.22), rgba(255,255,255,.10));
@@ -1121,3 +1121,23 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 #clock.hc-custom.hc-pos-mr .date, #clock.hc-custom.hc-pos-cr .date, #clock.hc-custom.hc-pos-br .date { padding-left:0; padding-right:.14em; }
 #clock.hc-custom.hc-pos-tc .date, #clock.hc-custom.hc-pos-center .date { padding-left:0; padding-right:0; }
 #clock.hc-custom.hc-pos-tc .time, #clock.hc-custom.hc-pos-center .time { text-indent:0; }
+
+/* Minimal 3-Second Speaker Status Banner (Key 0 — Caixinha ligada! / Caixinha desligada!) */
+#speakerToast {
+  position:fixed; left:50%; top:6vh; z-index:55;
+  -webkit-transform:translateX(-50%); transform:translateX(-50%);
+  display:inline-flex; align-items:center; gap:1.4vh;
+  padding:1.6vh 3.8vh; border-radius:999px;
+  background:rgba(10,16,28,.92); border:1.5px solid rgba(255,255,255,.24);
+  box-shadow:0 1.6vh 4vh rgba(0,0,0,.55);
+  color:#f5f9ff; font-size:2.9vh; font-weight:650; white-space:nowrap;
+  opacity:0; pointer-events:none;
+  -webkit-transition:opacity .24s ease !important; transition:opacity .24s ease !important;
+  contain:layout style; -webkit-backface-visibility:hidden; backface-visibility:hidden;
+}
+#speakerToast.show { opacity:1; }
+#speakerToast .sp-dot {
+  width:1.4vh; height:1.4vh; border-radius:50%; background:#8b9ab5; flex:0 0 auto;
+}
+#speakerToast.on { border-color:rgba(29,185,84,.65); }
+#speakerToast.on .sp-dot { background:#1DB954; box-shadow:0 0 1.2vh #1DB954; }

@@ -1,2 +1,2 @@
-/* H5000F - local build v3.0.0 */
+/* H5000F - local build v3.3.0 */
 window.CONFIG = {"tmdbKey": "", "tmdbRegion": "BR", "latitude": "", "longitude": "", "city": "", "language": "pt", "currency": "BRL", "temperature": "C", "theme": "auto", "showCrypto": false, "hideAnimation": false, "kidsPicks": false, "hideApps": [], "shelfApps": [], "drawerFirst": false, "homeButton": true, "smartHub": true, "standbyServer": "http://192.168.0.26:8765", "openPicksIn": "apps", "clockFormat": "24"};

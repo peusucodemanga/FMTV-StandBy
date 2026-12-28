@@ -518,11 +518,18 @@
     $('title').textContent = key ? 'Sugestões · '+labelsBR[key] : 'Filmes e séries';
     return priority.concat(normal).slice(0,24);
   }
+  function safeCssUrl(u) {
+    var s = String(u || '').trim();
+    if (!s || /["'()\r\n\\]/.test(s)) return '';
+    if (/^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,|art\/|standby\/)/.test(s)) return s;
+    return '';
+  }
   function optionsFor(p){
     actionCard=p;actionIndex=0;
     $('pickTitle').textContent=p.title;
     $('pickMeta').textContent=p.meta;
-    $('pickPhoto').style.backgroundImage='linear-gradient(0deg,rgba(9,14,25,.96),transparent 85%),url("'+p.backdrop+'")';
+    var bgU = safeCssUrl(p.backdrop);
+    $('pickPhoto').style.backgroundImage = bgU ? ('linear-gradient(0deg,rgba(9,14,25,.96),transparent 85%),url("'+bgU+'")') : 'linear-gradient(0deg,rgba(9,14,25,.96),#142038)';
     $('goService').textContent='Abrir '+labelsBR[p.app];
     $('saveLocal').textContent=(pinned.indexOf(p.id)<0?'＋ Salvar na TV':'Remover dos salvos');
     $('pickHint').textContent='Procure o título no app. A disponibilidade depende do catálogo e do seu plano.';
@@ -1028,12 +1035,133 @@
   }
 
   var homeBgTimer = 0, homeBgIdx = 0, homeBgFront = 0, homeBgRunning = false, homeBgSig = '';
-  var intentionalHubAt = 0;
+  var allowOldHub = false, launchedExternalAt = 0, selfHomeGuard1 = 0, selfHomeGuard2 = 0, selfHomeGuard3 = 0;
 
-  // Smart Home button toggle:
-  // - Inside another app / HDMI / Live TV: TV.js watchBack catches Home press and brings Free My TV back.
-  // - Already inside Free My TV: Home button lets Samsung open its normal Smart Hub without pulling back!
-  function markExternalLaunch() {}
+  // OS-Mode Home Lock:
+  // - Pressing Home anywhere (inside apps, HDMI/Live TV, Settings, OR inside Free My TV itself) ALWAYS stays in / returns to Free My TV.
+  // - The ONLY way to open Samsung's old Hub is Configurações -> 1ª opção ("Abrir Hub antigo da Samsung"), which sets allowOldHub = true.
+  function markExternalLaunch() { launchedExternalAt = Date.now(); }
+
+  function clearSelfHomeGuards() {
+    clearTimeout(selfHomeGuard1);
+    clearTimeout(selfHomeGuard2);
+    clearTimeout(selfHomeGuard3);
+    selfHomeGuard1 = selfHomeGuard2 = selfHomeGuard3 = 0;
+  }
+
+  function checkSelfHomeReturn() {
+    clearSelfHomeGuards();
+    if (!document.hidden || allowOldHub) return;
+    if (!TV.canReturnHome || !Prefs.homeReturns()) return;
+    if (TV.isWatching && TV.isWatching()) return;
+    if (Date.now() - launchedExternalAt < 4000) return;
+    function snap() {
+      if (!document.hidden || allowOldHub) return;
+      if ((TV.isWatching && TV.isWatching()) || Date.now() - launchedExternalAt < 4000) return;
+      if (TV.comeBack) TV.comeBack();
+    }
+    selfHomeGuard1 = setTimeout(snap, 160);
+    selfHomeGuard2 = setTimeout(snap, 460);
+    selfHomeGuard3 = setTimeout(snap, 980);
+  }
+
+  // MARK: - Pure Speaker Mode (Key 0 — Toggle TV Samsung speaker ON/OFF with 3-second banner)
+  var speakerOn = false, spotAudioOn = false, speakerToastTimer = 0, speakerRetryTimer = 0;
+
+  function registerExtraTvKeys() {
+    try {
+      if (window.tizen && window.tizen.tvinputdevice && window.tizen.tvinputdevice.registerKey) {
+        var keys = ['0', 'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaTrackNext', 'MediaTrackPrevious', 'MediaFastForward', 'MediaRewind'];
+        for (var i = 0; i < keys.length; i++) {
+          try { window.tizen.tvinputdevice.registerKey(keys[i]); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }
+
+  function showSpeakerToast(text, isOn) {
+    var box = $('speakerToast'), txt = $('speakerToastTxt');
+    if (!box || !txt) return;
+    txt.textContent = text;
+    setClass(box, 'on', !!isOn);
+    setClass(box, 'show', true);
+    clearTimeout(speakerToastTimer);
+    speakerToastTimer = setTimeout(function () {
+      setClass(box, 'show', false);
+    }, 3000);
+  }
+
+  function startSpotAudio() {
+    clearTimeout(speakerRetryTimer);
+    speakerRetryTimer = 0;
+    var a = $('spotAudio');
+    if (!a || !window.StandbyMgr || !speakerOn || document.hidden) return;
+    if (!window.StandbyMgr.spotifyTvAudio()) return;
+    spotAudioOn = true;
+    try {
+      a.onerror = a.onended = function () {
+        if (!speakerOn || document.hidden) return;
+        clearTimeout(speakerRetryTimer);
+        speakerRetryTimer = setTimeout(function () {
+          if (speakerOn && !document.hidden) startSpotAudio();
+        }, 2500);
+      };
+      a.pause();
+      a.src = window.StandbyMgr.spotifyAudioUrl();
+      a.volume = 1.0;
+      var pr = a.play();
+      if (pr && pr.catch) pr.catch(function () {});
+    } catch (e) {}
+  }
+
+  function stopSpotAudio() {
+    clearTimeout(speakerRetryTimer);
+    speakerRetryTimer = 0;
+    spotAudioOn = false;
+    var a = $('spotAudio');
+    if (a) {
+      try {
+        a.onerror = a.onended = null;
+        a.pause();
+        a.removeAttribute('src');
+        a.load();
+      } catch (e) {}
+    }
+  }
+
+  function toggleSpeaker() {
+    if (ecoOn) exitEcoMode();
+    if (!window.StandbyMgr) return;
+    speakerOn = !speakerOn;
+    if (speakerOn) {
+      showSpeakerToast('Caixinha ligada!', true);
+      window.StandbyMgr.setSpeakerPower(true, function () {
+        if (speakerOn && !document.hidden) startSpotAudio();
+      });
+    } else {
+      stopSpotAudio();
+      showSpeakerToast('Caixinha desligada!', false);
+      window.StandbyMgr.setSpeakerPower(false);
+    }
+  }
+
+  function handleMiniSpotKey(k) {
+    // Key '0' (keyCode 48): simply toggles speaker ON/OFF with 3-second banner
+    if (k === 48) {
+      idleAt = Date.now();
+      powerOffSent = false;
+      toggleSpeaker();
+      return true;
+    }
+    if (speakerOn && (k === 10252 || k === 415 || k === 19 || k === 10233 || k === 10232 || k === 417 || k === 412)) {
+      idleAt = Date.now();
+      powerOffSent = false;
+      var act = k === 10233 ? 'next' : k === 10232 ? 'prev' : k === 417 ? 'seek_fwd' : k === 412 ? 'seek_back' : 'toggle';
+      if (window.StandbyMgr) window.StandbyMgr.controlSpotify(act);
+      return true;
+    }
+    return false;
+  }
 
   function applyHomeBgTheme() {
     var hb = $('homeBg');
@@ -1226,6 +1354,10 @@
     var SM = window.StandbyMgr;
     var cnt = SM.photos().length;
     return [
+      {label: 'Abrir Hub antigo da Samsung', value: '›', okOnly: true,
+        step: function () { goSamsungHome(); }},
+      {label: 'Caixinha de som (Botão 0)', value: speakerOn ? 'Ligada' : 'Desligada', okOnly: true,
+        step: function () { closeSheets(); toggleSpeaker(); }},
       {label: 'Personalizar Wallpaper', value: homeModeLabel(SM.homeMode()), opens: true, wpCustom: true,
         step: function (d) { if (d >= 0) openWallpaperSettings(); }},
       {label: 'Fotos, Vídeos e Wallpaper (QR)', value: cnt ? (cnt + (cnt === 1 ? ' item' : ' itens')) : 'Configurar', opens: true, standbyQr: true,
@@ -1259,28 +1391,26 @@
           });
         }},
       {label: 'Testar Standby agora', value: '▶', okOnly: true,
-        step: function () { startStandbyNow(); }},
-      {label: 'Ir para a Home da Samsung', value: '›', okOnly: true,
-        step: function () { goSamsungHome(); }}
+        step: function () { startStandbyNow(); }}
     ];
   }
 
   function goSamsungHome() {
-    intentionalHubAt = Date.now();
+    allowOldHub = true;
+    clearSelfHomeGuards();
+    closeMiniSpot(true);
     closeStandbyQR(false);
     dismissChoice();
     if (sheetOpen()) closeSheets();
     lookingUp = '';
     setTVScreenSaver(true);
+    if (TV.stopWatch) TV.stopWatch();
     if (TV.returnHome) TV.returnHome(false);
     TV.smartHub(function (ok) {
       if (!ok) {
+        try { window.tizen.application.launch('com.samsung.tv.home.mainhub'); } catch (e) {}
         try { window.tizen.application.getCurrentApplication().hide(); } catch (e) {}
-        try { window.tizen.application.getCurrentApplication().exit(); } catch (e) {}
       }
-      setTimeout(function () {
-        if (TV.returnHome) TV.returnHome(Prefs.homeReturns());
-      }, 4000);
     });
   }
 
@@ -1317,7 +1447,8 @@
         if (it.kind === 'video') {
           el('span', 'qrThumbBadge', box, 'VÍDEO');
         } else {
-          box.style.backgroundImage = 'url("' + (it.src || it.remoteUrl) + '")';
+          var tUrl = safeCssUrl(it.src || it.remoteUrl);
+          if (tUrl) box.style.backgroundImage = 'url("' + tUrl + '")';
           if (it.kind === 'gif') el('span', 'qrThumbBadge', box, 'GIF');
         }
       }
@@ -1595,6 +1726,7 @@
     el('div', 'saver-hud', s);
     applyClockVisuals(s);
     applySaverBrightness();
+    positionMiniSpot();
     startClockSecTicker();
     var front = a;
     var currentPos = -1;
@@ -2027,11 +2159,12 @@
     drawerInputs = drawerItems.length;
     drawerItems.push({label: tr('All Apps'), symbol: 'apps', run: openApps});
     drawerItems.push({label: 'Standby', symbol: 'bedtime', run: startStandbyNow});
+    drawerItems.push({label: 'Mini Spotify (0)', symbol: 'speaker', run: function () { closeDrawer(); openMiniSpot(); }});
     drawerItems.push({label: tr('Home Settings'), symbol: 'settings', run: openSettings});
     if (TV.canOpenSettings) drawerItems.push({label: tr('TV Settings'), symbol: 'tv_settings', run: tvSettings});
     // samsung_hub_shortcut: where another tool made Free My TV the TV's Home app, the Home key no longer opens Smart
     // Hub, so the drawer keeps a way to it. A product name: not translated.
-    if (TV.canOpenHub) drawerItems.push({label: 'Home Samsung', symbol: 'home', run: goSamsungHome});
+    /* Old Samsung Hub intentionally only reachable via Settings -> 1st option */
     var n = drawerItems.length, gap = 18, groupGap = 56, groups = drawerInputs > 0 && drawerInputs < n ? 2 : 1;
     var tw = Math.min(230, (1760 - Math.max(0, n - groups) * gap - (groups - 1) * groupGap) / Math.max(1, n));
     var xPos = 80;
@@ -3421,6 +3554,7 @@
     clearTimeout(saverTimer);
     stopSaverVideos();
     setClass($('saver'), 'on', false);
+    positionMiniSpot();
     updateHomeBg(false);
     startHomeSecTicker();
   }
@@ -3446,6 +3580,7 @@
     setTVScreenSaver(false);
     applyClockVisuals(a);
     applySaverBrightness();
+    positionMiniSpot();
     startClockSecTicker();
     ambientTimer = setInterval(tickAmbient, 30000);
     tickAmbient();
@@ -3469,6 +3604,7 @@
     ambientOn = false;
     clearInterval(ambientTimer);
     clearInterval(clockSecTimer); clockSecTimer = 0;
+    positionMiniSpot();
     updateHomeBg(false);
     startHomeSecTicker();
     setClass($('ambient'), 'on', false);
@@ -3489,6 +3625,7 @@
 
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
+    if (handleMiniSpotKey(k)) { e.preventDefault(); return; }
     if (handleStandbyKey(k)) { e.preventDefault(); return; }
     if (poke(k === TV.keys.ok)) { e.preventDefault(); return; }   // the first press only wakes the screen (or OK watches)
     if (typing(k)) return;
@@ -3613,8 +3750,9 @@
     // relaunch) shows the home screen, never a screensaver that started while the app was out of sight.
     hideSaver();
     hideAmbient();
-    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();return;}
-    idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();if(spotAudioOn)stopSpotAudio();checkSelfHomeReturn();return;}
+    clearSelfHomeGuards(); allowOldHub = false; if(TV.returnHome)TV.returnHome(Prefs.homeReturns());
+    idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(speakerOn && !spotAudioOn)startSpotAudio(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
     if (!apps.length || Date.now() - lastAppsLoadAt > 300000) { lastAppsLoadAt = Date.now(); loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); if (homeShowsPicks()) Data.refresh(); }); } else { updateFocus(); if (homeShowsPicks()) Data.refresh(); }
@@ -3625,6 +3763,7 @@
   $('qrTestBtn').onclick=function(){standbyBtn=0;actStandbyQR();};
   $('qrSyncBtn').onclick=function(){standbyBtn=1;actStandbyQR();};
   $('qrEditBtn').onclick=function(){standbyBtn=2;actStandbyQR();};
+  registerExtraTvKeys();
   setTVScreenSaver(false);
   var lastHomePicks = homeShowsPicks();
   if (window.StandbyMgr) {
@@ -3688,7 +3827,7 @@
     // Only on screen: behind another app nobody presses our keys, so idleAt grows old and the screensaver would start
     // there, turning photos every 12 s for nothing while Netflix or YouTube plays.
     var ecoLimit = window.StandbyMgr ? window.StandbyMgr.ecoMs() : 600000;
-    if (ecoLimit > 0 && !document.hidden && Date.now() - idleAt >= ecoLimit) {
+    if (ecoLimit > 0 && !spotAudioOn && !document.hidden && Date.now() - idleAt >= ecoLimit) {
       enterEcoMode();
       return;
     }

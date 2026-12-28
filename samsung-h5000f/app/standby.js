@@ -30,6 +30,7 @@ window.StandbyMgr = (function () {
     ecoMin: 10,
     powerOffMin: 20,
     saverBrightness: 100,
+    spotifyTvAudio: true,
     showClock: true,
     clockStyle: 'glass',
     clockFont: 'modern',
@@ -99,6 +100,7 @@ window.StandbyMgr = (function () {
     if (typeof obj.ecoMin === 'number' && obj.ecoMin >= 0) prefs.ecoMin = obj.ecoMin;
     if (typeof obj.powerOffMin === 'number' && obj.powerOffMin >= 0) prefs.powerOffMin = obj.powerOffMin;
     if (typeof obj.saverBrightness === 'number' && obj.saverBrightness >= 10 && obj.saverBrightness <= 100) prefs.saverBrightness = Math.round(obj.saverBrightness);
+    if (typeof obj.spotifyTvAudio === 'boolean') prefs.spotifyTvAudio = obj.spotifyTvAudio;
     if (typeof obj.showClock === 'boolean') prefs.showClock = obj.showClock;
     if (/^(glass|dark|none|outline|pill|neon)$/.test(obj.clockStyle)) prefs.clockStyle = obj.clockStyle;
     if (/^(modern|serif|mono|bold|thin|round)$/.test(obj.clockFont)) prefs.clockFont = obj.clockFont;
@@ -164,6 +166,7 @@ window.StandbyMgr = (function () {
       x.open('POST', serverUrl + '/api/settings', true);
       x.timeout = 3500;
       x.setRequestHeader('Content-Type', 'application/json');
+      x.setRequestHeader('X-FMTV-Client', '1');
       x.onreadystatechange = function () {
         if (x.readyState !== 4 || over) return;
         over = true;
@@ -191,6 +194,7 @@ window.StandbyMgr = (function () {
       x.open('POST', serverUrl + '/api/tvprefs', true);
       x.timeout = 3000;
       x.setRequestHeader('Content-Type', 'application/json');
+      x.setRequestHeader('X-FMTV-Client', '1');
       x.send(raw);
     } catch (e) {}
   }
@@ -475,6 +479,7 @@ window.StandbyMgr = (function () {
         var x = new XMLHttpRequest(), over = false;
         x.open('POST', serverUrl + '/api/tv-pair', true);
         x.timeout = 28000;
+        x.setRequestHeader('X-FMTV-Client', '1');
         x.onreadystatechange = function () {
           if (x.readyState !== 4 || over) return;
           over = true;
@@ -493,12 +498,69 @@ window.StandbyMgr = (function () {
         var x = new XMLHttpRequest(), over = false;
         x.open('POST', serverUrl + '/api/tv-power-off', true);
         x.timeout = 10000;
+        x.setRequestHeader('X-FMTV-Client', '1');
         x.onreadystatechange = function () {
           if (x.readyState !== 4 || over) return;
           over = true;
           var r = null;
           try { r = JSON.parse(x.responseText); } catch (e) {}
           if (done) done(!!(r && r.ok));
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+        x.send('{}');
+      } catch (e) { if (done) done(false); }
+    },
+    spotifyTvAudio: function () { return prefs.spotifyTvAudio !== false; },
+    setSpotifyTvAudio: function (on) { prefs.spotifyTvAudio = !!on; savePrefs(); },
+    spotifyAudioUrl: function () { return serverUrl + '/api/spotify/audio.wav?t=' + Date.now(); },
+    setSpeakerPower: function (on, done) {
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/spotify/speaker-power', true);
+        x.timeout = 6000;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          if (done) done(x.status === 200);
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+        x.send(JSON.stringify({ on: !!on }));
+      } catch (e) { if (done) done(false); }
+    },
+    getSpotifyState: function (done) {
+      httpJson(serverUrl + '/api/spotify/state', function (err, data) {
+        if (done) done(err ? null : data);
+      });
+    },
+    controlSpotify: function (action, done) {
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/spotify/control', true);
+        x.timeout = 4500;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          if (done) done(x.status === 200);
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+        x.send(JSON.stringify({ action: action }));
+      } catch (e) { if (done) done(false); }
+    },
+    launchSpotifyPc: function (done) {
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/spotify/launch-pc', true);
+        x.timeout = 4500;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          if (done) done(x.status === 200);
         };
         x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
         x.send('{}');

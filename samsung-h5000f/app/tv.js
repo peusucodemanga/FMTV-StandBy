@@ -817,7 +817,7 @@ var TV = (function () {
     try {
       window.tizen.application.getAppsContext(function (contexts) {
         for (var i = 0; i < contexts.length; i++) {
-          if (contexts[i].appId === HOME_VIEW || /^com\.samsung\.tv\.(homeupdateview|csfs|home|smarthub)/i.test(contexts[i].appId || '')) { done(true); return; }
+          if (contexts[i].appId === HOME_VIEW || /^com\.samsung\.tv\.(homeupdateview|home\.mainhub|home\.apps|coba\.newhome|csfs|home|smarthub)/i.test(contexts[i].appId || '')) { done(true); return; }
         }
         done(false);
       }, function () { done(null); });
@@ -911,6 +911,9 @@ var TV = (function () {
     askReturn: askReturn,
     stopReturn: stopReturn,
     comeBack: comeBack,
+    watchApp: function (id) { if (back.on && id) watchBack(id); },
+    isWatching: function () { return !!back.timer; },
+    stopWatch: stopWatch,
     returnHome: function (on) { back.on = canReturn && !!on; if (!back.on) stopWatch(); },
 
     /** Samsung, a build made with samsung_hub_shortcut=true: the drawer has a Smart Hub button. */
