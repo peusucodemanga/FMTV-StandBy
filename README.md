@@ -1,12 +1,12 @@
 # FMTV-StandBy
 
-E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjungles/free-my-tv) como base pra adaptar a minha TV Samsung (UN32H5000FGXZD / Tizen) e dar uma mexida em algumas funções, principalmente no modo stand-by e no relógio.
+E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjungles/free-my-tv) como base pra adaptar a minha TV Samsung (UN32H5000FGXZD / Tizen) e aproveitei pra dar uma mexida em várias funções. Mexi mais no modo stand-by, wallpapers da tela inicial e na personalização dos relógios.
 
 ## O que mudou
 
-- **Stand-by:** aceita fotos, GIFs e vídeos próprios no modo de espera, com ajuste de duração e economia de energia.
+- **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear e desfoque.
+- **Stand-by:** mostra suas mídias no modo de espera, com economia de energia e configurações salvas automaticamente.
 - **Relógio do stand-by:** personalização de fonte, tamanho, posição, cor, contorno, sombra e estilo de fundo.
-- **Base Samsung Tizen:** barra de apps favoritos editável, medidor de FPS e botão pra abrir o Hub original da Samsung.
 
 ## Como rodar e personalizar pelo site
 
@@ -20,7 +20,8 @@ Ele abre na porta `8765` e mostra o endereço no terminal (algo tipo `http://192
 
 Com o servidor rodando, abra esse endereço no navegador (ou leia o **QR Code** nas configurações da TV). O que você mudar no site já atualiza na TV:
 
-- **Fotos, GIFs e vídeos:** envia pelo botão do topo sem perder qualidade.
+- **Fotos, GIFs e vídeos:** envia pelo botão do topo sem perder qualidade. Na galeria, dá pra clicar na estrela (`★`) pra fixar uma mídia na tela inicial ou deixar passando todas.
+- **Wallpaper da tela inicial:** escolhe slideshow ou mídia fixa, ajuste na tela, escurecer/clarear e desfoque, vendo a prévia ali mesmo.
 - **Relógio do stand-by:** muda fonte, tamanho, cor, contorno, sombra, posição e estilo de fundo com prévia ao vivo.
 - **Stand-by e energia:** ajusta o tempo pra entrar em stand-by, duração dos vídeos/GIFs e economia de energia.
 

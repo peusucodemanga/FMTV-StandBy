@@ -62,7 +62,7 @@ var Prefs = (function () {
   var KEY = 'fmtv.prefs';
   var v = {};
   try { v = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} if (window.StandbyMgr && window.StandbyMgr.backupTvPrefs) window.StandbyMgr.backupTvPrefs(); }
   function pick(name, fallback) { return v[name] === undefined ? fallback : v[name]; }
   function minuteOfDay(m, fallback) { return typeof m === 'number' && m >= 0 && m < 1440 && m % 1 === 0 ? m : fallback; }
   return {

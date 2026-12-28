@@ -582,6 +582,7 @@
     closeStandbyQR(false);
     dismissChoice();
     perfFull = false;
+    stopHomeBg();
     hideSaver();
     hideAmbient();
     updateFPS();
@@ -602,6 +603,7 @@
     if ($('eco')) setClass($('eco'), 'on', false);
     setTVScreenSaver(false);
     idleAt = Date.now();
+    updateHomeBg(false);
   }
 
   // MARK: - Standby Photo/Video/GIF Gallery, Rich Clock Customization & QR Code Sheet
@@ -711,12 +713,230 @@
     updateFocus();
   }
 
+  function homeModeLabel(m) {
+    return m === 'picks' ? 'Filmes e séries' : m === 'both' ? 'Filmes + Fundo Standby' : 'Imagens do Standby';
+  }
+  function homeShowsPicks() {
+    return !window.StandbyMgr || window.StandbyMgr.homeMode() !== 'standby';
+  }
+  function homeUsesStandbyBg() {
+    if (!window.StandbyMgr) return false;
+    var m = window.StandbyMgr.homeMode();
+    return m === 'standby' || m === 'both';
+  }
+
+  var homeBgTimer = 0, homeBgIdx = 0, homeBgFront = 0, homeBgRunning = false, homeBgSig = '';
+  var intentionalHubAt = 0, launchedExternalAt = 0, selfHomeGuard1 = 0, selfHomeGuard2 = 0;
+
+  function markExternalLaunch() { launchedExternalAt = Date.now(); }
+
+  function checkSelfHomeReturn() {
+    clearTimeout(selfHomeGuard1);
+    clearTimeout(selfHomeGuard2);
+    if (!document.hidden) return;
+    if (!TV.canReturnHome || !Prefs.homeReturns()) return;
+    // User explicitly clicked "Ir para a Home da Samsung": never pull back!
+    if (Date.now() - intentionalHubAt < 15000) return;
+    // User just launched another app (Netflix, YouTube, HDMI, TV Settings): let TV.js watchBack handle it!
+    if (Date.now() - launchedExternalAt < 4000) return;
+    // Otherwise user pressed the physical Home button (casinha) while inside Free My TV: pull Free My TV back!
+    function snap() {
+      if (!document.hidden) return;
+      if (Date.now() - intentionalHubAt < 15000 || Date.now() - launchedExternalAt < 4000) return;
+      if (TV.comeBack) TV.comeBack();
+    }
+    selfHomeGuard1 = setTimeout(snap, 420);
+    selfHomeGuard2 = setTimeout(snap, 1250);
+  }
+
+  function applyHomeBgTheme() {
+    var hb = $('homeBg');
+    if (!hb || !window.StandbyMgr) return;
+    var SM = window.StandbyMgr;
+    var veil = hb.querySelector('.hb-veil');
+    if (veil) {
+      var pct = (SM.wallpaperVeil() || 0) / 100;
+      var night = hasClass(body, 'night');
+      var drawer = hasClass(body, 'drawer-open');
+      if (drawer) pct = Math.min(0.84, Math.max(0.68, pct + 0.25));
+      if (night) {
+        var topA = Math.min(0.92, pct * 1.12).toFixed(2);
+        var midA = Math.min(0.88, pct * 0.85).toFixed(2);
+        var botA = Math.min(0.95, pct * 1.32).toFixed(2);
+        veil.style.background = 'linear-gradient(180deg, rgba(7,9,15,' + topA + ') 0%, rgba(7,9,15,' + midA + ') 48%, rgba(5,7,12,' + botA + ') 100%)';
+      } else {
+        var lTop = Math.min(0.92, pct * 1.12).toFixed(2);
+        var lMid = Math.min(0.88, pct * 0.82).toFixed(2);
+        var lBot = Math.min(0.94, pct * 1.25).toFixed(2);
+        veil.style.background = 'linear-gradient(180deg, rgba(248,249,252,' + lTop + ') 0%, rgba(244,246,251,' + lMid + ') 48%, rgba(238,241,248,' + lBot + ') 100%)';
+      }
+    }
+    var blurPx = SM.wallpaperBlur() || 0;
+    var mains = hb.querySelectorAll('.hb-slide .main');
+    for (var i = 0; i < mains.length; i++) {
+      mains[i].style.webkitFilter = mains[i].style.filter = blurPx > 0 ? ('blur(' + blurPx + 'px)') : '';
+      mains[i].style.webkitTransform = mains[i].style.transform = blurPx > 0 ? 'scale(1.04)' : '';
+    }
+  }
+
+  function homeBgMediaList() {
+    if (!window.StandbyMgr) return [];
+    var SM = window.StandbyMgr;
+    var mine = SM.photos();
+    if (mine.length) {
+      var pin = SM.wallpaperPin();
+      if (pin) {
+        for (var i = 0; i < mine.length; i++) {
+          if (mine[i].id === pin) {
+            var p = mine[i];
+            return [{ id: p.id, kind: p.kind || 'image', src: p.kind === 'video' ? (SM.isOnline() && p.remoteUrl ? p.remoteUrl : p.src) : (p.src || p.remoteUrl) }];
+          }
+        }
+      }
+      return mine.map(function (p) {
+        return {
+          id: p.id,
+          kind: p.kind || 'image',
+          src: p.kind === 'video' ? (SM.isOnline() && p.remoteUrl ? p.remoteUrl : p.src) : (p.src || p.remoteUrl)
+        };
+      });
+    }
+    return localPicks.slice(0, 12).map(function (p) {
+      return { id: p.id, kind: 'image', src: p.backdrop };
+    });
+  }
+
+  function stopHomeBg() {
+    clearTimeout(homeBgTimer);
+    homeBgTimer = 0;
+    homeBgRunning = false;
+    var hb = $('homeBg');
+    if (!hb) return;
+    var vids = hb.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      try { vids[i].pause(); vids[i].removeAttribute('src'); vids[i].load(); } catch (e) {}
+    }
+  }
+
+  function updateHomeBg(forceRestart) {
+    var hb = $('homeBg');
+    if (!hb) return;
+    var SM = window.StandbyMgr;
+    var want = homeUsesStandbyBg();
+    var list = want ? homeBgMediaList() : [];
+    var active = want && list.length > 0;
+    setClass(body, 'home-bg-on', active);
+    setClass(hb, 'on', active);
+    setClass(hb, 'fit-cover', SM && SM.wallpaperFit() === 'cover');
+    applyHomeBgTheme();
+    if (!active || document.hidden || saverOn || ambientOn || ecoOn) {
+      stopHomeBg();
+      return;
+    }
+    var sig = (SM ? SM.wallpaperFit() + ':' + SM.wallpaperPin() + ':' + SM.wallpaperIntervalSec() + ':' : '') + list.map(function (x) { return x.id; }).join(',');
+    if (homeBgRunning && !forceRestart && sig === homeBgSig) return;
+    homeBgSig = sig;
+    stopHomeBg();
+    homeBgRunning = true;
+    var slides = hb.querySelectorAll('.hb-slide');
+    if (slides.length < 2) return;
+
+    function step() {
+      if (!homeBgRunning || document.hidden || saverOn || ambientOn || ecoOn) { stopHomeBg(); return; }
+      var item = list[homeBgIdx++ % list.length];
+      var nextIdx = homeBgFront === 0 ? 1 : 0;
+      var back = slides[nextIdx], front = slides[homeBgFront];
+      clearSlideVideos(back);
+      fillSlide(back, item);
+      applyHomeBgTheme();
+      setTimeout(function () {
+        if (!homeBgRunning) return;
+        setClass(back, 'on', true);
+        setClass(front, 'on', false);
+        var oldS = front;
+        homeBgFront = nextIdx;
+        setTimeout(function () { clearSlideVideos(oldS); }, 1100);
+      }, 80);
+      var wait = (item.kind === 'video' || item.kind === 'gif')
+        ? (SM && SM.mediaDurationMs() ? SM.mediaDurationMs() : 180000)
+        : (SM ? SM.wallpaperIntervalMs() : 30000);
+      if (list.length > 1 && wait > 0) homeBgTimer = setTimeout(step, wait);
+    }
+    step();
+  }
+
+  function wpIntervalLabel(sec) {
+    return sec >= 60 ? (Math.round(sec / 60) + ' min') : (sec + ' s');
+  }
+  function wpPinLabel() {
+    if (!window.StandbyMgr) return 'Todas (Slideshow)';
+    var pin = window.StandbyMgr.wallpaperPin();
+    if (!pin) return 'Todas (Slideshow)';
+    var list = window.StandbyMgr.photos();
+    for (var i = 0; i < list.length; i++) if (list[i].id === pin) return '★ ' + list[i].name;
+    return 'Todas (Slideshow)';
+  }
+  function wallpaperSettingsRows() {
+    var SM = window.StandbyMgr;
+    if (!SM) return [];
+    var media = SM.photos();
+    var pinOpts = [''].concat(media.map(function (m) { return m.id; }));
+    return [
+      {label: 'Tela inicial', value: homeModeLabel(SM.homeMode()),
+        step: function (d) {
+          SM.setHomeMode(stepList(['standby', 'picks', 'both'], SM.homeMode(), d));
+          cards = []; renderCards(); updateHomeBg(true);
+        }},
+      {label: 'Mídia do Wallpaper', value: wpPinLabel(),
+        step: function (d) {
+          SM.setWallpaperPin(stepList(pinOpts, SM.wallpaperPin(), d));
+          updateHomeBg(true);
+        }},
+      {label: 'Ajuste do Wallpaper', value: SM.wallpaperFit() === 'cover' ? 'Preencher tela' : 'Inteira (borrada)',
+        step: function () {
+          SM.setWallpaperFit(SM.wallpaperFit() === 'cover' ? 'contain' : 'cover');
+          updateHomeBg(true);
+        }},
+      {label: 'Escurecer / Clarear', value: SM.wallpaperVeil() + '%',
+        step: function (d) {
+          SM.setWallpaperVeil(stepList([0, 20, 40, 60, 75], SM.wallpaperVeil(), d));
+          applyHomeBgTheme();
+        }},
+      {label: 'Desfoque do Wallpaper', value: SM.wallpaperBlur() ? (SM.wallpaperBlur() + ' px') : 'Nítido',
+        step: function (d) {
+          SM.setWallpaperBlur(stepList([0, 4, 10, 20], SM.wallpaperBlur(), d));
+          applyHomeBgTheme();
+        }},
+      {label: 'Trocar Wallpaper a cada', value: wpIntervalLabel(SM.wallpaperIntervalSec()),
+        step: function (d) {
+          SM.setWallpaperIntervalSec(stepList([15, 30, 60, 300, 900], SM.wallpaperIntervalSec(), d));
+          updateHomeBg(true);
+        }},
+      {label: 'Enviar fotos / editar no celular', value: 'QR Code ›', opens: true,
+        step: function (d) { if (d >= 0) openStandbyQR(); }}
+    ];
+  }
+
+  function openWallpaperSettings() {
+    settingsPage = 'wallpaper';
+    st.row = 0;
+    renderSettings();
+  }
+  function closeWallpaperSettings() {
+    settingsPage = '';
+    renderSettings();
+    for (var i = 0; i < rowsNow.length; i++) if (rowsNow[i].wpCustom) st.row = i;
+    updateFocus();
+  }
+
   function standbySettingsRows() {
     if (!window.StandbyMgr) return [];
     var SM = window.StandbyMgr;
     var cnt = SM.photos().length;
     return [
-      {label: 'Fotos, Vídeos e GIFs (QR Code)', value: cnt ? (cnt + (cnt === 1 ? ' item' : ' itens')) : 'Configurar', opens: true, standbyQr: true,
+      {label: 'Personalizar Wallpaper', value: homeModeLabel(SM.homeMode()), opens: true, wpCustom: true,
+        step: function (d) { if (d >= 0) openWallpaperSettings(); }},
+      {label: 'Fotos, Vídeos e Wallpaper (QR)', value: cnt ? (cnt + (cnt === 1 ? ' item' : ' itens')) : 'Configurar', opens: true, standbyQr: true,
         step: function (d) { if (d >= 0) openStandbyQR(); }},
       {label: 'Personalizar Relógio', value: clockStyleLabel(SM.clockStyle()) + ' · ' + colorName(TEXT_PALETTE, SM.clockColor()), opens: true, clockCustom: true,
         step: function (d) { if (d >= 0) openClockSettings(); }},
@@ -740,6 +960,7 @@
   }
 
   function goSamsungHome() {
+    intentionalHubAt = Date.now();
     closeStandbyQR(false);
     dismissChoice();
     if (sheetOpen()) closeSheets();
@@ -753,7 +974,7 @@
       }
       setTimeout(function () {
         if (TV.returnHome) TV.returnHome(Prefs.homeReturns());
-      }, 2500);
+      }, 4000);
     });
   }
 
@@ -1028,6 +1249,7 @@
     var photoInterval = SM ? SM.intervalMs() : 15000;
     var mediaDuration = SM ? SM.mediaDurationMs() : 180000;
     saverOn = true; updateFPS();
+    stopHomeBg();
     setTVScreenSaver(false);
     saverPick = null;
     var s = $('saver');
@@ -1145,6 +1367,7 @@
     focusRows($('citypick'), st.city, st.zone === Z.CITY);
     focusRows($('keypick'), st.key, st.zone === Z.KEY);
     setClass(body, 'drawer-open', st.zone === Z.DRAWER);
+    applyHomeBgTheme();
     followSoon();
   }
 
@@ -1229,13 +1452,13 @@
   var cardArt = [];   // each card's poster address as drawn
 
   /** The three tabs are there to be focused: with a TMDB key, and the picks on top. */
-  function tabsOn() { return (Data.hasKey() || localPicks.length>0) && !Prefs.topClock(); }
+  function tabsOn() { return homeShowsPicks() && (Data.hasKey() || localPicks.length>0) && !Prefs.topClock(); }
 
   function renderCards() {
     // TVmaze's picks (no TMDB key) are one list of shows: "Shows" stands alone as its name, and no tab takes focus.
-    var only = !localPicks.length && !Prefs.topClock() && Data.showsOnly();
+    var only = homeShowsPicks() && !localPicks.length && !Prefs.topClock() && Data.showsOnly();
     if (!localPicks.length && !Data.hasKey() && st.tab !== (only ? 2 : 0)) { st.tab = only ? 2 : 0; st.card = 0; }
-    var list = Prefs.topClock() ? [] : listing(TAB_KIND[st.tab]);
+    var list = (!homeShowsPicks() || Prefs.topClock()) ? [] : listing(TAB_KIND[st.tab]);
     var holder = $('cards');
     setClass(body, 'no-picks', !list.length);
     placeButtons();   // the small clock comes and goes with the picks
@@ -1693,6 +1916,7 @@
   function settingRows() {
     if (settingsPage === 'quotes') return quoteRows();
     if (settingsPage === 'clock') return clockSettingsRows();
+    if (settingsPage === 'wallpaper') return wallpaperSettingsRows();
     var unit = Prefs.temperature(), theme = Prefs.theme(), clock = Prefs.clockFormat();
     var auto = tr('Automatic'), picked = pickedLanguage();
     var rows = standbySettingsRows().concat([
@@ -1892,7 +2116,7 @@
     box.innerHTML = '';
     var title = el('div', 'title', box);
     sym('settings', title);
-    title.appendChild(document.createTextNode(settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Personalizar Relógio' : tr('Home Settings')));
+    title.appendChild(document.createTextNode(settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Personalizar Relógio' : settingsPage === 'wallpaper' ? 'Personalizar Wallpaper' : tr('Home Settings')));
     var list = el('div', 'list', box), holder = el('div', 'rows', list);
     rowsNow = settingRows();
     list.style.height = Math.min(rowsNow.length, 7) * 78 + 'px';
@@ -2483,6 +2707,7 @@
   function launcher(id, name, params) {
     return function () {
       lookingUp = '';
+      markExternalLaunch();
       TV.launch(id, params || null, function (ok) {
         if (!ok) toast(trf("Couldn't open {app}.", {app: I18N.name(name || id)}));
       });
@@ -2490,6 +2715,7 @@
   }
 
   function tvSettings() {
+    markExternalLaunch();
     TV.settings(function (ok) {
       if (!ok) toast(tr("Couldn't open TV Settings"));
     });
@@ -2703,6 +2929,7 @@
     if (st.zone === Z.ABOUT) { closeAbout(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'quotes') { closeQuotes(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'clock') { closeClockSettings(); return; }
+    if (st.zone === Z.SETTINGS && settingsPage === 'wallpaper') { closeWallpaperSettings(); return; }
     if (sheetOpen()) { closeSheets(); return; }
     if (st.zone === Z.DRAWER) { closeDrawer(); return; }
     if (st.zone !== Z.SHELF) { st.zone = Z.SHELF; updateFocus(); return; }
@@ -2752,6 +2979,7 @@
   function checkNight() {
     var night = Data.isNight(Date.now());
     setClass(body, 'night', night);
+    applyHomeBgTheme();
     if (night === lastNight) return;
     lastNight = night;
     document.documentElement.style.background = night ? '#0B0B0D' : '';
@@ -2842,6 +3070,7 @@
     clearTimeout(saverTimer);
     stopSaverVideos();
     setClass($('saver'), 'on', false);
+    updateHomeBg(false);
   }
 
   // MARK: - The clock screensaver: a clock, the date and the weather, drifting slowly for OLED panels
@@ -2859,6 +3088,7 @@
     el('div', 'temp', side);
     el('div', 'cond', side);
     ambientOn = true;updateFPS();
+    stopHomeBg();
     setTVScreenSaver(false);
     applyClockVisuals(a);
     startClockSecTicker();
@@ -2884,6 +3114,7 @@
     ambientOn = false;
     clearInterval(ambientTimer);
     clearInterval(clockSecTimer); clockSecTimer = 0;
+    updateHomeBg(false);
     setClass($('ambient'), 'on', false);
   }
 
@@ -3025,8 +3256,9 @@
     // relaunch) shows the home screen, never a screensaver that started while the app was out of sight.
     hideSaver();
     hideAmbient();
-    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();return;}
-    idleAt = Date.now(); setTVScreenSaver(false); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();checkSelfHomeReturn();return;}
+    clearTimeout(selfHomeGuard1); clearTimeout(selfHomeGuard2);
+    idleAt = Date.now(); setTVScreenSaver(false); updateHomeBg(false); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
     loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); Data.refresh(); });
@@ -3042,11 +3274,16 @@
     window.StandbyMgr.onChange(function () {
       if (standbyOpen) renderStandbyQR();
       if (st.zone === Z.SETTINGS) renderSettings();
+      cards = []; renderCards();
+      updateHomeBg(false);
       if (saverOn) { applyClockVisuals($('saver')); startClockSecTicker(); var sc=$('saver').querySelector('.clock'); if(sc)tickSaverClock(sc); }
       if (ambientOn) { applyClockVisuals($('ambient')); startClockSecTicker(); tickAmbient(); }
     });
     window.StandbyMgr.onTrigger(function () {
       if (!document.hidden) startStandbyNow();
+    });
+    window.StandbyMgr.onTvPrefsRestored(function () {
+      try { location.reload(); } catch (e) {}
     });
     setInterval(function () {
       if (!document.hidden && !standbyOpen && !ecoOn) window.StandbyMgr.sync(false);
@@ -3068,6 +3305,7 @@
   try { document.fonts.ready.then(placeButtons); } catch (e) {}
   loadApps(function () {
     renderAll();
+    updateHomeBg(true);
     restInDrawer();
     Data.refresh();
   });

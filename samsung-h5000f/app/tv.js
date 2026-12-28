@@ -793,7 +793,7 @@ var TV = (function () {
 
   /** Brings Free My TV to the front. As an app control (the manifest's reload="disable"), the page isn't loaded again. */
   function comeBack() {
-    function launch() { try { window.tizen.application.launch(self); } catch (e) {} }
+    function launch() { try { window.tizen.application.launch(self, null, function () { post('/api/v2/applications/' + encodeURIComponent(self), 3000); }); } catch (e) { post('/api/v2/applications/' + encodeURIComponent(self), 3000); } }
     try {
       var control = new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/default', null, null, null, []);
       window.tizen.application.launchAppControl(control, self, null, launch);
@@ -817,7 +817,7 @@ var TV = (function () {
     try {
       window.tizen.application.getAppsContext(function (contexts) {
         for (var i = 0; i < contexts.length; i++) {
-          if (contexts[i].appId === HOME_VIEW) { done(true); return; }
+          if (contexts[i].appId === HOME_VIEW || /^com\.samsung\.tv\.(homeupdateview|csfs|home|smarthub)/i.test(contexts[i].appId || '')) { done(true); return; }
         }
         done(false);
       }, function () { done(null); });
@@ -909,6 +909,7 @@ var TV = (function () {
     canComeBack: function () { return !!ssapKey(); },
     askReturn: askReturn,
     stopReturn: stopReturn,
+    comeBack: comeBack,
     returnHome: function (on) { back.on = canReturn && !!on; if (!back.on) stopWatch(); },
 
     /** Samsung, a build made with samsung_hub_shortcut=true: the drawer has a Smart Hub button. */

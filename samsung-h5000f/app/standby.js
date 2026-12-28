@@ -1,11 +1,14 @@
 /*
- * Free My TV — Standby Media, Rich Clock & Eco Manager (H5000F v2.4)
+ * Free My TV — Standby Media, Wallpaper, Rich Clock & Persistence Manager (H5000F v2.6)
  */
 window.StandbyMgr = (function () {
   'use strict';
 
   var PREFS_KEY = 'h5000.standby.prefs.v2';
+  var VER_KEY = 'h5000.standby.ver.v2';
+  var DIRTY_KEY = 'h5000.standby.dirty.v2';
   var SERVER_KEY = 'h5000.standby.server.v1';
+  var TV_PREFS_KEY = 'fmtv.prefs';
   var DB_NAME = 'fmtv_standby_db_v2';
   var STORE_NAME = 'media';
   var MAX_CACHE_BYTES = 12 * 1024 * 1024;
@@ -13,6 +16,12 @@ window.StandbyMgr = (function () {
 
   var DEFAULT_SERVER = (window.CONFIG && window.CONFIG.standbyServer) || 'http://192.168.0.26:8765';
   var prefs = {
+    homeMode: 'standby',
+    wallpaperPin: '',
+    wallpaperFit: 'cover',
+    wallpaperVeil: 40,
+    wallpaperBlur: 0,
+    wallpaperIntervalSec: 30,
     mode: 'custom',
     fitMode: 'contain',
     idleMin: 3,
@@ -37,10 +46,13 @@ window.StandbyMgr = (function () {
   var online = false;
   var syncing = false;
   var lastVersion = 0;
+  var localDirty = false;
+  var hasLocalPrefs = false;
   var lastTrigger = 0;
   var dbRef = null;
   var listeners = [];
   var triggerCb = null;
+  var tvPrefsRestoredCb = null;
 
   function normHex(val, fallback) {
     if (typeof val !== 'string') return fallback;
@@ -51,6 +63,12 @@ window.StandbyMgr = (function () {
 
   function applyPrefsObj(obj) {
     if (!obj || typeof obj !== 'object') return;
+    if (/^(standby|picks|both)$/.test(obj.homeMode)) prefs.homeMode = obj.homeMode;
+    if (typeof obj.wallpaperPin === 'string') prefs.wallpaperPin = obj.wallpaperPin.trim();
+    if (/^(cover|contain)$/.test(obj.wallpaperFit)) prefs.wallpaperFit = obj.wallpaperFit;
+    if (typeof obj.wallpaperVeil === 'number' && obj.wallpaperVeil >= 0 && obj.wallpaperVeil <= 90) prefs.wallpaperVeil = obj.wallpaperVeil;
+    if (typeof obj.wallpaperBlur === 'number' && obj.wallpaperBlur >= 0 && obj.wallpaperBlur <= 40) prefs.wallpaperBlur = obj.wallpaperBlur;
+    if (typeof obj.wallpaperIntervalSec === 'number' && obj.wallpaperIntervalSec >= 5) prefs.wallpaperIntervalSec = obj.wallpaperIntervalSec;
     if (/^(custom|picks|clock)$/.test(obj.mode)) prefs.mode = obj.mode;
     if (/^(contain|cover)$/.test(obj.fitMode)) prefs.fitMode = obj.fitMode;
     if (typeof obj.idleMin === 'number' && obj.idleMin >= 0) prefs.idleMin = obj.idleMin;
@@ -71,7 +89,12 @@ window.StandbyMgr = (function () {
     if (typeof obj.clockDate === 'boolean') prefs.clockDate = obj.clockDate;
   }
 
-  try { applyPrefsObj(JSON.parse(localStorage.getItem(PREFS_KEY) || 'null')); } catch (e) {}
+  try {
+    var rawP = localStorage.getItem(PREFS_KEY);
+    if (rawP) { hasLocalPrefs = true; applyPrefsObj(JSON.parse(rawP)); }
+    lastVersion = parseInt(localStorage.getItem(VER_KEY) || '0', 10) || 0;
+    localDirty = localStorage.getItem(DIRTY_KEY) === '1';
+  } catch (e) {}
   try {
     var savedS = localStorage.getItem(SERVER_KEY);
     if (savedS && /^https?:\/\/.+/.test(savedS.trim())) serverUrl = savedS.trim().replace(/\/+$/, '');
@@ -83,19 +106,56 @@ window.StandbyMgr = (function () {
     }
   }
 
-  function pushPrefsToServer() {
+  function persistMeta() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+      localStorage.setItem(VER_KEY, String(lastVersion));
+      localStorage.setItem(DIRTY_KEY, localDirty ? '1' : '0');
+    } catch (e) {}
+  }
+
+  function pushPrefsToServer(done) {
+    if (!online) { if (done) done(false); return; }
+    try {
+      var x = new XMLHttpRequest(), over = false;
+      x.open('POST', serverUrl + '/api/settings', true);
+      x.timeout = 3500;
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4 || over) return;
+        over = true;
+        if (x.status === 200) {
+          try {
+            var res = JSON.parse(x.responseText);
+            if (res && res.version) lastVersion = res.version;
+          } catch (e) {}
+          localDirty = false;
+          persistMeta();
+          if (done) done(true);
+        } else if (done) done(false);
+      };
+      x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+      x.send(JSON.stringify(prefs));
+    } catch (e) { if (done) done(false); }
+  }
+
+  function backupTvPrefs() {
     if (!online) return;
     try {
+      var raw = localStorage.getItem(TV_PREFS_KEY);
+      if (!raw) return;
       var x = new XMLHttpRequest();
-      x.open('POST', serverUrl + '/api/settings', true);
+      x.open('POST', serverUrl + '/api/tvprefs', true);
       x.timeout = 3000;
       x.setRequestHeader('Content-Type', 'application/json');
-      x.send(JSON.stringify(prefs));
+      x.send(raw);
     } catch (e) {}
   }
 
   function savePrefs(pushRemote) {
-    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+    hasLocalPrefs = true;
+    localDirty = true;
+    persistMeta();
     if (pushRemote !== false) pushPrefsToServer();
     notify();
   }
@@ -206,19 +266,39 @@ window.StandbyMgr = (function () {
       }
       var wasOnline = online;
       online = true;
+
+      // Restore TV prefs automatically ONLY if TV localStorage was wiped (e.g. after reinstall)
+      try {
+        if (!localStorage.getItem(TV_PREFS_KEY) && man.tvPrefs && Object.keys(man.tvPrefs).length) {
+          localStorage.setItem(TV_PREFS_KEY, JSON.stringify(man.tvPrefs));
+          if (tvPrefsRestoredCb) tvPrefsRestoredCb(man.tvPrefs);
+        }
+      } catch (e) {}
+
+      // If TV has unsynced local changes made while PC was offline, push them to server first
+      if (localDirty) {
+        pushPrefsToServer(function () {
+          syncing = false;
+          sync(force, done);
+        });
+        return;
+      }
+
       if (man.triggerStandbyAt && man.triggerStandbyAt > lastTrigger) {
         var firstCheck = lastTrigger === 0;
         lastTrigger = man.triggerStandbyAt;
         if (!firstCheck && triggerCb) setTimeout(function () { triggerCb(); }, 50);
       }
-      if (!force && man.version === lastVersion && wasOnline) {
+      if (!force && man.version === lastVersion && wasOnline && items.length === man.photos.length) {
         syncing = false;
         if (done) done(true);
         return;
       }
-      if (man.settings && man.version !== lastVersion) {
+      // Only overwrite local settings when server has a genuinely newer version OR TV had no local prefs yet
+      if (man.settings && (!hasLocalPrefs || man.version > lastVersion)) {
         applyPrefsObj(man.settings);
-        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+        hasLocalPrefs = true;
+        persistMeta();
       }
 
       var existing = {};
@@ -231,6 +311,7 @@ window.StandbyMgr = (function () {
         for (var k = 0; k < nextList.length; k++) if (nextList[k]) clean.push(nextList[k]);
         items = clean;
         lastVersion = man.version;
+        persistMeta();
         saveItemsToDB(items, function () {
           syncing = false;
           notify();
@@ -296,12 +377,27 @@ window.StandbyMgr = (function () {
   return {
     onChange: function (fn) { listeners.push(fn); },
     onTrigger: function (fn) { triggerCb = fn; },
+    onTvPrefsRestored: function (fn) { tvPrefsRestoredCb = fn; },
+    backupTvPrefs: backupTvPrefs,
     sync: sync,
     isOnline: function () { return online; },
     serverUrl: function () { return serverUrl; },
     setServer: setServer,
     photos: activeMedia,
     uploadedCount: function () { return items.length; },
+    homeMode: function () { return prefs.homeMode; },
+    setHomeMode: function (m) { if (/^(standby|picks|both)$/.test(m)) { prefs.homeMode = m; savePrefs(); } },
+    wallpaperPin: function () { return prefs.wallpaperPin; },
+    setWallpaperPin: function (id) { prefs.wallpaperPin = String(id || ''); savePrefs(); },
+    wallpaperFit: function () { return prefs.wallpaperFit; },
+    setWallpaperFit: function (f) { if (/^(cover|contain)$/.test(f)) { prefs.wallpaperFit = f; savePrefs(); } },
+    wallpaperVeil: function () { return prefs.wallpaperVeil; },
+    setWallpaperVeil: function (v) { if (typeof v === 'number' && v >= 0 && v <= 90) { prefs.wallpaperVeil = v; savePrefs(); } },
+    wallpaperBlur: function () { return prefs.wallpaperBlur; },
+    setWallpaperBlur: function (v) { if (typeof v === 'number' && v >= 0 && v <= 40) { prefs.wallpaperBlur = v; savePrefs(); } },
+    wallpaperIntervalSec: function () { return prefs.wallpaperIntervalSec; },
+    setWallpaperIntervalSec: function (v) { if (typeof v === 'number' && v >= 5) { prefs.wallpaperIntervalSec = v; savePrefs(); } },
+    wallpaperIntervalMs: function () { return Math.max(5, prefs.wallpaperIntervalSec) * 1000; },
     mode: function () { return prefs.mode; },
     setMode: function (m) { if (/^(custom|picks|clock)$/.test(m)) { prefs.mode = m; savePrefs(); } },
     fitMode: function () { return prefs.fitMode; },
