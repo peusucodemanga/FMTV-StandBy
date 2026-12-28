@@ -159,52 +159,90 @@ window.StandbyMgr = (function () {
     } catch (e) {}
   }
 
-  function pushPrefsToServer(done) {
-    if (!online) { if (done) done(false); return; }
-    try {
-      var x = new XMLHttpRequest(), over = false;
-      x.open('POST', serverUrl + '/api/settings', true);
-      x.timeout = 3500;
-      x.setRequestHeader('Content-Type', 'application/json');
-      x.setRequestHeader('X-FMTV-Client', '1');
-      x.onreadystatechange = function () {
-        if (x.readyState !== 4 || over) return;
-        over = true;
-        if (x.status === 200) {
-          try {
-            var res = JSON.parse(x.responseText);
-            if (res && res.version) lastVersion = res.version;
-          } catch (e) {}
-          localDirty = false;
-          persistMeta();
-          if (done) done(true);
-        } else if (done) done(false);
+  var SAVED='h5000.saved.v1', NEED_BACKUP='h5000.backup.pending.v1';
+  var backupPending=false,writing=false,revision=0,backupRevision=0,saveTimer=0;
+  var sendAt=0,sendFails=0,readAt=0,readFails=0,waiters=[],statusText='',readEpoch=0;
+  var MEDIA_CAP=36*1024*1024, staged=Object.create(null), galleryGeneration=0;
+  try{backupPending=localStorage.getItem(NEED_BACKUP)==='1';}catch(e){}
+  function delay(failures){return Math.min(300000,15000*Math.pow(2,Math.min(5,failures-1)));}
+  function setBackupFlag(on){
+    backupPending=on;
+    try{if(on)localStorage.setItem(NEED_BACKUP,'1');else localStorage.removeItem(NEED_BACKUP);}catch(e){}
+  }
+  function safePrefs(v){
+    var obj={},fields='language temperature theme darkFrom darkUntil blur weather saverWatch cornerClock topClock thickFocus saver dim forecast quotes coins cards hideAnimation shelf shelfConfig returnApp city latitude longitude keylessPicks rpdbStyle servicesOff openPicks boxInput liveInput inputsOrder inputsHidden homeReturns clockFormat liteUI numberKeys'.split(' ');
+    fields.forEach(function(k){if(Object.prototype.hasOwnProperty.call(v,k))obj[k]=v[k];});
+    return obj;
+  }
+  function validSaved(v){
+    if(!Array.isArray(v))return [];
+    return v.filter(function(x,i){return typeof x==='string' && /^tt\d+$/.test(x) && v.indexOf(x)===i;}).slice(0,500);
+  }
+  function snapshot(){
+    var v=safePrefs(JSON.parse(localStorage.getItem(TV_PREFS_KEY)||'{}'));
+    v.h5000SavedV1=validSaved(JSON.parse(localStorage.getItem(SAVED)||'[]'));
+    return v;
+  }
+  function restoreMissing(remote){
+    if(!remote||typeof remote!=='object')return;
+    var changed=false;
+    try{
+      var normal=safePrefs(remote);
+      if(!localStorage.getItem(TV_PREFS_KEY) && Object.keys(normal).length){
+        localStorage.setItem(TV_PREFS_KEY,JSON.stringify(normal));changed=true;
+      }
+      if(localStorage.getItem(SAVED)===null && Array.isArray(remote.h5000SavedV1)){
+        var ids=validSaved(remote.h5000SavedV1);
+        localStorage.setItem(SAVED,JSON.stringify(ids));if(ids.length)changed=true;
+      }else if(localStorage.getItem(SAVED)!==null && !Array.isArray(remote.h5000SavedV1)){
+        setBackupFlag(true);
+      }
+    }catch(e){statusText='Sem espaço para restaurar preferências';}
+    if(changed && tvPrefsRestoredCb)tvPrefsRestoredCb(normal);
+  }
+  function queueWrite(){
+    clearTimeout(saveTimer);
+    if(!online || writing || (!backupPending&&!localDirty))return;
+    saveTimer=setTimeout(flushWrites,Math.max(320,sendAt-Date.now()));
+  }
+  function flushWrites(){
+    if(!online||writing||Date.now()<sendAt||(!localDirty&&!backupPending)||document.hidden)return;
+    var settings=localDirty, rev=settings?revision:backupRevision, base=serverUrl, ended=false;
+    writing=true;
+    function finish(ok,data){
+      if(ended)return;ended=true;writing=false;
+      if(base!==serverUrl){queueWrite();return;}
+      if(!ok){
+        sendAt=Date.now()+delay(++sendFails);
+        statusText='Alterações pendentes · nova tentativa em breve';
+        if(sendFails<4)queueWrite();
+        return;
+      }
+      sendAt=0;sendFails=0;
+      if(settings){
+        if(rev===revision)localDirty=false;
+        if(data && typeof data.version==='number')lastVersion=Math.max(lastVersion,data.version);
+        persistMeta();
+      }else if(rev===backupRevision)setBackupFlag(false);
+      if(!backupPending&&!localDirty && statusText.indexOf('Alterações pendentes')===0)statusText='';
+      queueWrite();
+    }
+    try{
+      var x=new XMLHttpRequest();
+      x.open('POST',base+(settings?'/api/settings':'/api/tvprefs'),true);
+      x.timeout=4000;x.setRequestHeader('Content-Type','application/json');x.setRequestHeader('X-FMTV-Client','1');
+      x.onload=function(){
+        var r;try{r=JSON.parse(x.responseText);}catch(e){}
+        finish(x.status===200 && r && r.ok===true,r);
       };
-      x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
-      x.send(JSON.stringify(prefs));
-    } catch (e) { if (done) done(false); }
+      x.onerror=x.onabort=x.ontimeout=function(){finish(false);};
+      x.send(JSON.stringify(settings?prefs:snapshot()));
+    }catch(e){finish(false);}
   }
-
-  function backupTvPrefs() {
-    if (!online) return;
-    try {
-      var raw = localStorage.getItem(TV_PREFS_KEY);
-      if (!raw) return;
-      var x = new XMLHttpRequest();
-      x.open('POST', serverUrl + '/api/tvprefs', true);
-      x.timeout = 3000;
-      x.setRequestHeader('Content-Type', 'application/json');
-      x.setRequestHeader('X-FMTV-Client', '1');
-      x.send(raw);
-    } catch (e) {}
-  }
-
-  function savePrefs(pushRemote) {
-    hasLocalPrefs = true;
-    localDirty = true;
-    persistMeta();
-    if (pushRemote !== false) pushPrefsToServer();
-    notify();
+  function backupTvPrefs(){backupRevision++;setBackupFlag(true);queueWrite();}
+  function savePrefs(pushRemote){
+    hasLocalPrefs=true;revision++;localDirty=true;persistMeta();
+    if(pushRemote!==false)queueWrite();notify();
   }
 
   function openDB(done) {
@@ -222,6 +260,7 @@ window.StandbyMgr = (function () {
   }
 
   function loadFromDB(done) {
+    // Read the current gallery before accepting the first remote manifest.
     openDB(function (db) {
       if (!db) { if (done) done(); return; }
       try {
@@ -251,148 +290,164 @@ window.StandbyMgr = (function () {
     });
   }
 
-  function saveItemsToDB(list, done) {
-    openDB(function (db) {
-      if (!db) { if (done) done(); return; }
-      try {
-        var tx = db.transaction(STORE_NAME, 'readwrite');
-        var store = tx.objectStore(STORE_NAME);
-        store.clear();
-        for (var i = 0; i < list.length; i++) {
-          var it = list[i];
-          store.put({ id: it.id, name: it.name, kind: it.kind, mime: it.mime, dataUrl: it.src || '', remoteUrl: it.remoteUrl || '', size: it.size || 0, order: i });
-        }
-        tx.oncomplete = function () { if (done) done(); };
-        tx.onerror = function () { if (done) done(); };
-      } catch (e) { if (done) done(); }
+  function saveItemsToDB(list,done){
+    openDB(function(db){
+      if(!db){done(false);return;}
+      var tx,finished=false;
+      function end(ok){if(!finished){finished=true;done(ok);}}
+      try{
+        tx=db.transaction(STORE_NAME,'readwrite');
+        var store=tx.objectStore(STORE_NAME),keep=Object.create(null);
+        tx.oncomplete=function(){end(true);};
+        tx.onabort=tx.onerror=function(){end(false);};
+        list.forEach(function(it,i){
+          keep[it.id]=true;
+          var old=items[i];
+          if(old && old.id===it.id && old.name===it.name && old.src===it.src && old.remoteUrl===it.remoteUrl && old.size===it.size && old.kind===it.kind && old.mime===it.mime)return;
+          store.put({id:it.id,name:it.name,kind:it.kind,mime:it.mime,dataUrl:it.src||'',remoteUrl:it.remoteUrl||'',size:it.size||0,order:i});
+        });
+        items.forEach(function(it){if(!keep[it.id])store.delete(it.id);});
+      }catch(e){if(tx)try{tx.abort();}catch(ignored){}end(false);}
     });
   }
-
-  function httpJson(url, done) {
-    var x = new XMLHttpRequest(), over = false;
-    x.open('GET', url, true);
-    x.timeout = 4000;
-    x.onreadystatechange = function () {
-      if (x.readyState !== 4 || over) return;
-      over = true;
-      if (x.status !== 200) { done(new Error('HTTP ' + x.status)); return; }
-      try { done(null, JSON.parse(x.responseText)); } catch (e) { done(e); }
-    };
-    x.ontimeout = x.onerror = function () { if (!over) { over = true; done(new Error('offline')); } };
-    try { x.send(); } catch (e) { if (!over) { over = true; done(e); } }
+  function httpJson(url,done){
+    var over=false;
+    function end(err,data){if(!over){over=true;done(err,data);}}
+    try{
+      var x=new XMLHttpRequest();x.open('GET',url,true);x.timeout=4000;
+      x.onload=function(){
+        if(x.status!==200){end(new Error('HTTP '+x.status));return;}
+        var value;try{value=JSON.parse(x.responseText);}catch(e){end(e);return;}
+        end(null,value);
+      };
+      x.onabort=x.ontimeout=x.onerror=function(){end(new Error('offline'));};
+      x.send();
+    }catch(e){end(e);}
+  }
+  function fetchDataUrl(url,expected,done){
+    var finished=false;
+    function end(v){if(!finished){finished=true;done(v);}}
+    try{
+      var x=new XMLHttpRequest();x.open('GET',url,true);x.responseType='blob';x.timeout=12000;
+      x.onload=function(){
+        if(x.status!==200||!x.response||!x.response.size||(expected>0&&x.response.size!==expected)){end(null);return;}
+        try{
+          var reader=new FileReader();
+          reader.onload=function(){end(typeof reader.result==='string'?reader.result:null);};
+          reader.onerror=reader.onabort=function(){end(null);};
+          reader.readAsDataURL(x.response);
+        }catch(e){end(null);}
+      };
+      x.onabort=x.ontimeout=x.onerror=function(){end(null);};x.send();
+    }catch(e){end(null);}
   }
 
-  function fetchDataUrl(url, done) {
-    var x = new XMLHttpRequest(), over = false;
-    x.open('GET', url, true);
-    x.responseType = 'blob';
-    x.timeout = 12000;
-    x.onload = function () {
-      if (over) return;
-      over = true;
-      if (x.status !== 200 || !x.response) { done(null); return; }
-      var reader = new FileReader();
-      reader.onloadend = function () { done(typeof reader.result === 'string' ? reader.result : null); };
-      reader.onerror = function () { done(null); };
-      reader.readAsDataURL(x.response);
-    };
-    x.ontimeout = x.onerror = function () { if (!over) { over = true; done(null); } };
-    try { x.send(); } catch (e) { if (!over) { over = true; done(null); } }
-  }
-
-  function sync(force, done) {
-    if (syncing) { if (done) done(online); return; }
-    syncing = true;
-    var base = serverUrl;
-    httpJson(base + '/api/manifest', function (err, man) {
-      if (err || !man || !Array.isArray(man.photos)) {
-        syncing = false;
-        if (online) { online = false; notify(); }
-        if (done) done(false);
-        return;
+  function sync(force,done){
+    if(!force && Date.now()<readAt){if(done)done(false,statusText);return;}
+    if(done)waiters.push(done);
+    if(syncing)return;
+    var base=serverUrl, epoch=readEpoch, finished=false;
+    syncing=true;
+    function end(ok,detail,redraw){
+      if(finished)return;
+      finished=true;syncing=false;
+      if(epoch!==readEpoch){sync(true);return;}
+      if(ok){readAt=0;readFails=0;}else readAt=Date.now()+delay(++readFails);
+      statusText=ok?'':detail;
+      var callbacks=waiters;waiters=[];
+      if(redraw)notify();
+      callbacks.forEach(function(cb){cb(ok,detail);});
+    }
+    httpJson(base+'/api/manifest',function(err,man){
+      if(epoch!==readEpoch){end(false);return;}
+      if(err || !man || !Array.isArray(man.photos) || typeof man.version!=='number'){
+        var was=online;online=false;end(false,'PC indisponível · galeria mantida',was);return;
       }
-      var wasOnline = online;
-      online = true;
-      var wasPaired = tvPaired;
-      tvPaired = !!man.tvPaired;
-      if (wasPaired !== tvPaired) notify();
-
-      // Restore TV prefs automatically ONLY if TV localStorage was wiped (e.g. after reinstall)
-      try {
-        if (!localStorage.getItem(TV_PREFS_KEY) && man.tvPrefs && Object.keys(man.tvPrefs).length) {
-          localStorage.setItem(TV_PREFS_KEY, JSON.stringify(man.tvPrefs));
-          if (tvPrefsRestoredCb) tvPrefsRestoredCb(man.tvPrefs);
+      var changed=!online || tvPaired!==!!man.tvPaired;
+      online=true;tvPaired=!!man.tvPaired;
+      restoreMissing(man.tvPrefs||{});
+      if(!localDirty && man.settings && (!hasLocalPrefs || man.version>lastVersion)){
+        var before=JSON.stringify(prefs);
+        applyPrefsObj(man.settings);hasLocalPrefs=true;
+        changed=changed || before!==JSON.stringify(prefs);
+      }
+      // Migrate the old wallpaper-only default once. A later explicit choice always wins.
+      try{
+        if(localStorage.getItem('h5000.home.v331')===null){
+          if(prefs.homeMode==='standby' && !localDirty){
+            prefs.homeMode='both';revision++;localDirty=true;changed=true;
+          }
+          localStorage.setItem('h5000.home.v331','1');
         }
-      } catch (e) {}
-
-      // If TV has unsynced local changes made while PC was offline, push them to server first
-      if (localDirty) {
-        pushPrefsToServer(function () {
-          syncing = false;
-          sync(force, done);
-        });
-        return;
+      }catch(ignore){}
+      if(man.triggerStandbyAt && man.triggerStandbyAt>lastTrigger){
+        var first=lastTrigger===0;lastTrigger=man.triggerStandbyAt;
+        if(!first && triggerCb)setTimeout(function(){triggerCb();},50);
       }
-
-      if (man.triggerStandbyAt && man.triggerStandbyAt > lastTrigger) {
-        var firstCheck = lastTrigger === 0;
-        lastTrigger = man.triggerStandbyAt;
-        if (!firstCheck && triggerCb) setTimeout(function () { triggerCb(); }, 50);
+      if(changed){persistMeta();notify();}
+      queueWrite();
+      var old=Object.create(null),seen=Object.create(null),result=[],queue=[],total=0,streamed=0,invalid=false;
+      items.forEach(function(it){old[it.id]=it;});
+      var order=man.photos.map(function(it,i){return i;});
+      order.sort(function(l,r){return Number((man.photos[r]||{}).id===prefs.wallpaperPin)-Number((man.photos[l]||{}).id===prefs.wallpaperPin);});
+      order.forEach(function(i){
+        var p=man.photos[i];
+        if(!p || !p.id || seen[p.id] || typeof p.url!=='string' || !/^\/[^/]/.test(p.url)){invalid=true;return;}
+        seen[p.id]=true;
+        var size=Number(p.size)||0, k=p.kind || (/^video\//.test(p.mime)?'video':p.mime==='image/gif'?'gif':'image');
+        var entry={id:p.id,name:p.name||'Mídia',kind:k,mime:p.mime||'',src:'',remoteUrl:base+p.url,size:size};
+        result[i]=entry;
+        if(size<0){invalid=true;return;}
+        if((k==='video' && size>MAX_CACHE_BYTES)||total+size>MEDIA_CAP){
+          streamed++;return;
+        }
+        total+=size;
+        var prev=staged[p.id]||old[p.id];
+        if(prev && prev.src && prev.size===size && prev.remoteUrl===entry.remoteUrl)entry.src=prev.src;
+        else queue.push(entry);
+      });
+      if(invalid){end(false,'Lista de mídias inválida · galeria mantida');return;}
+      staged=Object.create(null);
+      var different=items.length!==result.length || result.some(function(v,i){
+        var p=items[i];
+        return !p||v.id!==p.id||v.size!==p.size||v.name!==p.name||v.remoteUrl!==p.remoteUrl||v.src!==p.src||v.kind!==p.kind||v.mime!==p.mime;
+      });
+      function complete(redraw){
+        if(epoch!==readEpoch){end(false);return;}
+        if(redraw){items=result;galleryGeneration++;}
+        if(lastVersion<man.version || redraw){lastVersion=Math.max(lastVersion,man.version);persistMeta();}
+        staged=Object.create(null);
+        end(true,streamed?(result.length-streamed)+' em cache · '+streamed+' via PC':'Galeria sincronizada · '+result.length+' mídia(s)',redraw);
       }
-      if (!force && man.version === lastVersion && wasOnline && items.length === man.photos.length) {
-        syncing = false;
-        if (done) done(true);
-        return;
-      }
-      // Only overwrite local settings when server has a genuinely newer version OR TV had no local prefs yet
-      if (man.settings && (!hasLocalPrefs || man.version > lastVersion)) {
-        applyPrefsObj(man.settings);
-        hasLocalPrefs = true;
-        persistMeta();
-      }
-
-      var existing = {};
-      for (var i = 0; i < items.length; i++) existing[items[i].id] = items[i];
-      var nextList = new Array(man.photos.length);
-      var pending = 0;
-
-      function finishSync() {
-        var clean = [];
-        for (var k = 0; k < nextList.length; k++) if (nextList[k]) clean.push(nextList[k]);
-        items = clean;
-        lastVersion = man.version;
-        persistMeta();
-        saveItemsToDB(items, function () {
-          syncing = false;
-          notify();
-          if (done) done(true);
-        });
-      }
-
-      if (!man.photos.length) { finishSync(); return; }
-      for (var j = 0; j < man.photos.length; j++) {
-        (function (idx, item) {
-          var kind = item.kind || (item.mime && item.mime.indexOf('video/') === 0 ? 'video' : item.mime === 'image/gif' ? 'gif' : 'image');
-          var remoteUrl = base + item.url;
-          var prev = existing[item.id];
-          if (kind === 'video' && (item.size || 0) > MAX_CACHE_BYTES) {
-            nextList[idx] = { id: item.id, name: item.name || 'Vídeo', kind: kind, mime: item.mime || 'video/mp4', src: '', remoteUrl: remoteUrl, size: item.size || 0 };
-            return;
-          }
-          if (prev && prev.src) {
-            nextList[idx] = { id: item.id, name: item.name || 'Mídia', kind: kind, mime: item.mime || prev.mime, src: prev.src, remoteUrl: remoteUrl, size: item.size || prev.size };
-            return;
-          }
+      if(!different&&!queue.length){complete(false);return;}
+      var pending=0,cursor=0,failed=0,committing=false;
+      function pump(){
+        if(finished||committing)return;
+        if(epoch!==readEpoch){end(false);return;}
+        while(pending<2 && cursor<queue.length){
           pending++;
-          fetchDataUrl(remoteUrl, function (dataUrl) {
-            if (dataUrl || kind === 'video') {
-              nextList[idx] = { id: item.id, name: item.name || 'Mídia', kind: kind, mime: item.mime || 'image/jpeg', src: dataUrl || '', remoteUrl: remoteUrl, size: item.size || 0 };
-            }
-            if (--pending === 0) finishSync();
-          });
-        })(j, man.photos[j]);
+          download(queue[cursor++]);
+        }
+        if(pending || committing || finished)return;
+        if(failed){
+          end(false,(result.length-failed-streamed)+' de '+(result.length-streamed)+' em cache · galeria anterior mantida',true);
+          return;
+        }
+        committing=true;
+        saveItemsToDB(result,function(ok){
+          if(!ok){end(false,'Erro ao gravar na TV · galeria anterior mantida',true);return;}
+          complete(true);
+        });
       }
-      if (pending === 0) finishSync();
+      function download(entry){
+        fetchDataUrl(entry.remoteUrl,entry.size,function(src){
+          pending--;
+          if(src){entry.src=src;staged[entry.id]=entry;}else failed++;
+          pump();
+        });
+      }
+      result.forEach(function(entry){if(entry.src)staged[entry.id]=entry;});
+      pump();
     });
   }
 
@@ -414,7 +469,7 @@ window.StandbyMgr = (function () {
     var clean = String(url || '').trim().replace(/\/+$/, '');
     if (clean && !/^https?:\/\//i.test(clean)) clean = 'http://' + clean;
     if (!/^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/i.test(clean)) return false;
-    serverUrl = clean;
+    serverUrl = clean; readEpoch++; staged=Object.create(null); readAt=sendAt=readFails=sendFails=0;
     lastVersion = 0;
     try { localStorage.setItem(SERVER_KEY, serverUrl); } catch (e) {}
     notify();
@@ -428,7 +483,9 @@ window.StandbyMgr = (function () {
     onChange: function (fn) { listeners.push(fn); },
     onTrigger: function (fn) { triggerCb = fn; },
     onTvPrefsRestored: function (fn) { tvPrefsRestoredCb = fn; },
-    backupTvPrefs: backupTvPrefs,
+    backupTvPrefs:backupTvPrefs,
+    syncStatus:function(){return statusText;},
+    galleryGeneration:function(){return galleryGeneration;},
     sync: sync,
     isOnline: function () { return online; },
     serverUrl: function () { return serverUrl; },

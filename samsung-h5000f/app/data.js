@@ -67,6 +67,15 @@ var Prefs = (function () {
   function minuteOfDay(m, fallback) { return typeof m === 'number' && m >= 0 && m < 1440 && m % 1 === 0 ? m : fallback; }
   return {
     version: 0,
+    liteUI: function () { return pick('liteUI', false) === true; },
+    numberKeys: function () { return pick('numberKeys', {}) || {}; },
+    putShortcuts: function (map) {
+      var next = Object.assign({}, v, {numberKeys:map});
+      try { localStorage.setItem(KEY, JSON.stringify(next)); } catch (e) { return false; }
+      v=next; this.version++;
+      if(window.StandbyMgr) window.StandbyMgr.backupTvPrefs();
+      return true;
+    },
     language: function () { return pick('language', CONFIG.language || 'auto'); },
     temperature: function () { return pick('temperature', CONFIG.temperature || 'auto'); },
     theme: function () { return pick('theme', CONFIG.theme || 'auto'); },

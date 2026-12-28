@@ -1141,3 +1141,11 @@ body.home-bg-on.night #clock .date { text-shadow:0 1px 8px rgba(0,0,0,.78); }
 }
 #speakerToast.on { border-color:rgba(29,185,84,.65); }
 #speakerToast.on .sp-dot { background:#1DB954; box-shadow:0 0 1.2vh #1DB954; }
+#offWarning {position:absolute; z-index:30000; left:50%; bottom:85px; transform:translateX(-50%); color:#fff; background:#18212f; border:2px solid #d6a665; font:600 32px/1.4 Inter, sans-serif; padding:20px 38px; border-radius:28px; white-space:nowrap;}
+#offWarning[hidden] { display:none; }
+#cards .card:not([data-loaded]) {visibility:hidden;will-change:auto!important;}
+#cards .card:not([data-loaded]) .layer {will-change:auto!important}
+body.lightweight #cards .card,body.lightweight #tiles .tile,body.lightweight #cards .layer, body.lightweight #cards {transition-duration:0.08s!important;}
+body.lightweight #cards .img,body.lightweight #tiles .tile {box-shadow:none!important;}
+body.lightweight #cards .card.focus .img,body.lightweight #tiles .tile.focus {outline:5px solid #61cfe6;outline-offset:4px;}
+body.lightweight .glass {backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}

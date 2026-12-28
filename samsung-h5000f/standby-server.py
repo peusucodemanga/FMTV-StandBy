@@ -69,6 +69,40 @@ MIME_TO_EXT = {
 MAX_RAW_UPLOAD = 85 * 1024 * 1024
 
 LOCK = threading.Lock()
+POWER_LOCK = threading.Lock()
+LAST_POWER_AT = -100.0
+
+def power_off_paired_tv(*, manual=False):
+    """KEY_POWER alternates power. Send it only to this paired, awake set."""
+    global LAST_POWER_AT
+    with POWER_LOCK:
+        if time.monotonic() - LAST_POWER_AT < 12:
+            return {"ok": False, "message": "Comando recente. Aguarde alguns segundos."}
+        with LOCK:
+            st = load_state()
+            tv_ip = st.get("tvIp") or "192.168.0.13"
+            tok = st.get("tvToken") or ""
+        if not tok:
+            return {"ok": False, "message": "Use Parear TV nas configurações e aceite o aviso na Samsung."}
+        if not is_private_lan_ip(tv_ip):
+            return {"ok": False, "message": "Confira o endereço local da TV."}
+        try:
+            with urllib.request.urlopen("http://"+tv_ip+":8001/api/v2/",timeout=2.5) as response:
+                device = json.load(response).get("device", {})
+            if str(device.get("PowerState", "")).lower() != "on" or device.get("modelName") != "UN32H5000FGXZD":
+                return {"ok":False, "message":"A TV já está desligada ou o modelo não corresponde. Nenhum comando enviado."}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {"ok": False, "message":"A TV está desligada ou não respondeu. Nenhum comando enviado."}
+        if not manual and get_spotify_state(force=True).get("playing"):
+            return {"ok": False, "message": "Spotify em reprodução."}
+        LAST_POWER_AT = time.monotonic()
+        res = samsung_tv_remote(tv_ip, token=tok, key_code="KEY_POWER", timeout=6)
+        if res.get("ok") and res.get("token") and res["token"] != tok:
+            with LOCK:
+                st = load_state()
+                st["tvToken"] = res["token"]
+                save_state(st)
+        return {"ok":bool(res.get("ok"))}
 DEFAULT_SETTINGS = {
     "homeMode": "standby",         # standby | picks | both
     "wallpaperPin": "",            # "" = slideshow all | "<photo_id>" = fixed wallpaper
@@ -907,7 +941,9 @@ MOBILE_HTML = r"""<!doctype html>
     <div class="actions">
       <button class="btn ok" id="testBtn" type="button">▶ Ativar Standby na TV</button>
       <button class="btn" id="refreshBtn" type="button">↻ Atualizar galeria</button>
+      <button class="btn" id="tvOffBtn" type="button" style="border-color:#d05253;color:#ffaca8;min-height:48px">⏻ Desligar TV</button>
     </div>
+    <p id="tvOffMessage" role="status" aria-live="polite" style="font-size:14px;line-height:1.5;margin:8px 0 0" hidden></p>
   </div>
 
   <div class="card">
@@ -1360,7 +1396,7 @@ MOBILE_HTML = r"""<!doctype html>
       </select>
     </div>
     <div class="row">
-      <label>Controle remoto p/ auto-desligar</label>
+        <label>Controle remoto e desligamento</label>
       <button class="btn" id="pairTvBtn" type="button" style="padding:8px 12px;font-size:13px">Parear TV (1×)</button>
     </div>
     <div class="sub" style="margin-top:8px">Dica no Standby: use <strong>← →</strong> no controle para brilho e <strong>↑ ↓</strong> para trocar de imagem/vídeo.</div>
@@ -1958,6 +1994,26 @@ async function saveSettings() {
   'selHcDateSize', 'selHcDateWeight'
 ].forEach(id => $(id).onchange = saveSettings);
 
+  const tvOffButton = $('tvOffBtn');
+  const tvOffMessage = $('tvOffMessage');
+  let powerWaiting = false;
+  tvOffButton.onclick = async () => {
+    if (powerWaiting) return;
+    if (!window.confirm('Desligar a TV Samsung da sala agora?\nIsso interrompe a reprodução. O computador continuará ligado.')) return;
+    powerWaiting = true;
+    tvOffButton.disabled = true;
+    tvOffMessage.hidden = false;
+    tvOffMessage.textContent = 'Verificando se a TV está ligada…';
+    try {
+      const reply = await api('/api/tv-power-off', {method:'POST', headers:{'X-FMTV-Manual':'confirmed'}});
+      tvOffMessage.textContent = reply.ok ? 'Comando enviado à TV Samsung.' :
+        (reply.message || 'Não foi possível enviar o comando. Verifique a conexão e o pareamento.');
+    } catch (_) {
+      tvOffMessage.textContent = 'O PC não confirmou o comando. Confira a TV antes de tentar outra vez.';
+    } finally {
+      setTimeout(() => {powerWaiting = false; tvOffButton.disabled = false;}, 12000);
+    }
+  };
 $('testBtn').onclick = async () => {
   await api('/api/trigger-standby', { method: 'POST' });
   notify('Comando enviado! A TV entrará em Standby em instantes.');
@@ -1969,7 +2025,7 @@ $('pairTvBtn').onclick = async () => {
     const res = await api('/api/tv-pair', { method: 'POST' });
     if (res && res.ok) {
       await load();
-      notify('TV pareada! O desligamento automático em 20 min está pronto.');
+        notify('TV pareada! Você já pode usar Desligar TV.');
     } else {
       notify('Não foi possível parear: ' + (res && res.error ? res.error : 'tente novamente'));
     }
@@ -2643,20 +2699,13 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/tv-power-off":
-            with LOCK:
-                st = load_state()
-                tv_ip = st.get("tvIp") or "192.168.0.13"
-                tok = st.get("tvToken") or ""
-            if not is_private_lan_ip(tv_ip):
-                self._send_json(400, {"ok": False, "error": "invalid TV IP"})
-                return
-            res = samsung_tv_remote(tv_ip, token=tok, key_code="KEY_POWER", timeout=8)
-            if res.get("ok") and res.get("token") and res["token"] != tok:
-                with LOCK:
-                    st = load_state()
-                    st["tvToken"] = res["token"]
-                    save_state(st)
-            self._send_json(200, {"ok": bool(res.get("ok")), "error": res.get("error", "")})
+            manual = self.headers.get("X-FMTV-Manual") == "confirmed"
+            if manual:
+                origin = self.headers.get("Origin", "")
+                if not origin.startswith("http://") or origin != self._allowed_origin():
+                    self._send_json(403, {"ok": False})
+                    return
+            self._send_json(200, power_off_paired_tv(manual=manual))
             return
 
         self._send_json(404, {"error": "not found"})

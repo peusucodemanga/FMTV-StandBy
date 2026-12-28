@@ -436,7 +436,7 @@
   var labelsBR = {netflix:'Netflix',prime:'Prime Video',disney:'Disney+',max:'HBO Max',appletv:'Apple TV',globoplay:'Globoplay',paramount:'Paramount+',crunchyroll:'Crunchyroll'};
   try {
     var favourites = JSON.parse(localStorage.getItem('h5000.saved.v1') || '[]');
-    if (Array.isArray(favourites)) pinned = favourites.filter(function(x){return /^tt\d+$/.test(x);}).slice(0,100);
+    if (Array.isArray(favourites)) pinned = favourites.filter(function(x){return /^tt\d+$/.test(x);});
   } catch (e) {}
   function collectPicks(){
     var buckets = {}, available = [];
@@ -446,7 +446,8 @@
       if (items.length) {buckets[k]=items; available.push(k);}
     });
     localPicks = [];
-    for (var row=0; row<24; row++) {
+    var length=available.reduce(function(n,k){return Math.max(n,buckets[k].length);},0);
+    for (var row=0; row<length; row++) {
       available.forEach(function(k){if (buckets[k][row]) localPicks.push(buckets[k][row]);});
     }
     shelfContext = null;
@@ -461,9 +462,31 @@
     }
     return '';
   }
-  function syncShelf(){
-    // Lista única na tela principal: não troca as recomendações ao navegar entre os apps.
-    serviceFocus = '';
+  // Preserve the originating app while browsing its titles. A deliberate
+  // selection on the first tab switches to the combined catalogue.
+  var shelfPending=0, combined=false, refreshShelf=false;
+  function syncShelf(force) {
+    if (st.zone!==Z.SHELF || !homeShowsPicks() || Prefs.topClock()) return;
+    var id=shelf[st.shelf] ? shelf[st.shelf].id : '+';
+    if(id===shelfContext && !force) return;
+    clearTimeout(shelfPending); shelfPending=0;
+    var previous=shelfContext;
+    if(id!==previous) combined=false;
+    shelfContext=id;
+    var want=combined?'':selectedService();
+    function show(){
+      shelfPending=0;
+      if(st.zone!==Z.SHELF || document.hidden || shelfContext!==id) return;
+      if(serviceFocus===want && !refreshShelf) return;
+      serviceFocus=want; refreshShelf=false;
+      st.tab=0; st.card=0; renderCards();
+    }
+    if (force || previous===null) show();
+    else shelfPending=setTimeout(show,180);
+  }
+  function wholeCatalogue(){
+    combined=true; serviceFocus=''; st.card=0; st.tab=0;
+    renderCards(); updateFocus();
   }
   var BADGE_INFO = {
     netflix:     { icon: 'icons/netflix.svg',       bg: '#0D0D0F', txt: 'N' },
@@ -494,29 +517,33 @@
       el('span', 'badgeTxt', badge, (info && info.txt) || (appObj && appObj.title) || p.app);
     }
   }
-  function listing(kind){
-    var key=serviceFocus, live=Data.picks(kind).slice(), candidates=[];
-    var cat=localPicks.filter(function(p){return (!kind||p.kind===kind);});
-    if (key){
-      candidates=live.filter(function(p){return p.app===key;});
-      var extra=cat.filter(function(p){return p.app===key;});
-      if(!candidates.length&&!extra.length)key='';
+  function listing(kind) {
+    var key=serviceFocus, live=Data.picks(kind).slice(), locals=localPicks.filter(function(p){return !kind || p.kind===kind;});
+    var all=live.concat(locals);
+    if (key && !all.some(function(p){return p.app===key;})) key='';
+    var priority=[], normal=[], positions=Object.create(null);
+    // Local metadata preserves "Salvar na TV". Merge an online result only
+    // when it points to the same title, kind, service and compatible year.
+    function titleKey(p){
+      var year=(String(p.meta||'').match(/\b(?:19|20)\d\d\b/)||[''])[0];
+      return [p.app,p.kind,(p.title||'').trim().toLowerCase(),year].join('|');
     }
-    if(!key) candidates=live;
-    var seen={};
-    candidates.forEach(function(p){seen[p.title.toLowerCase()]=true;});
-    cat.forEach(function(p){
-      if((!key||p.app===key)&&!seen[p.title.toLowerCase()]) {
-        candidates.push(p); seen[p.title.toLowerCase()]=true;
-      }
-    });
-    var priority=[], normal=[];
-    candidates.forEach(function(p){
+    var localIndex=Object.create(null);
+    locals.forEach(function(p){localIndex[titleKey(p)]=p;});
+    all.forEach(function(p) {
+      if(key && p.app!==key)return;
+      var match=localIndex[titleKey(p)];
+      if(match && p.source!=='local' && !p.mine && !p.tag) p=match;
+      var id=[p.source,p.kind,p.id,p.app].join('|');
+      if(positions[id])return;
+      positions[id]=true;
       if(p.source==='local' && pinned.indexOf(p.id)>=0)priority.push(p);else normal.push(p);
     });
     priority.sort(function(a,b){return pinned.indexOf(a.id)-pinned.indexOf(b.id);});
-    $('title').textContent = key ? 'Sugestões · '+labelsBR[key] : 'Filmes e séries';
-    return priority.concat(normal).slice(0,24);
+    $('title').textContent=key?'Sugestões · '+labelsBR[key]:'Filmes e séries';
+    var first=$('tabs').firstChild;
+    if(first) first.textContent=serviceFocus?'Ver todos':'Destaques';
+    return priority.concat(normal);
   }
   function safeCssUrl(u) {
     var s = String(u || '').trim();
@@ -550,10 +577,12 @@
       else toast('App indisponível nesta TV.');
       return;
     }
-    var idx=pinned.indexOf(p.id);
-    if(idx>=0) pinned.splice(idx,1);else pinned.unshift(p.id);
-    try{localStorage.setItem('h5000.saved.v1',JSON.stringify(pinned));}
-    catch(e){toast('Não foi possível salvar na TV.');return;}
+    var idx=pinned.indexOf(p.id), next=pinned.slice();
+    if(idx>=0)next.splice(idx,1);else next.unshift(p.id);
+    try{localStorage.setItem('h5000.saved.v1',JSON.stringify(next));}
+    catch(e){toast('Não foi possível gravar. Sua lista foi mantida.');return;}
+    pinned=next;
+    if(window.StandbyMgr)window.StandbyMgr.backupTvPrefs();
     cards=[];
     renderCards();
     for(var i=0;i<cards.length;i++)if(cards[i].id===p.id)st.card=i;
@@ -1067,11 +1096,57 @@
 
   // MARK: - Pure Speaker Mode (Key 0 — Toggle TV Samsung speaker ON/OFF with 3-second banner)
   var speakerOn = false, spotAudioOn = false, speakerToastTimer = 0, speakerRetryTimer = 0;
+  var musicBusy=false, musicProbe=false, musicEpoch=0, powerCountdown=0, powerDeadline=0;
+  function cancelPowerAlert(){
+    clearInterval(powerCountdown);powerCountdown=0;powerDeadline=0;
+    if($('offWarning'))$('offWarning').hidden=true;
+  }
+  function refreshPlayback(force){
+    if(!speakerOn || document.hidden || musicProbe || !window.StandbyMgr)return;
+    var epoch=musicEpoch; musicProbe=true;
+    window.StandbyMgr.getSpotifyState(function(info){
+      if(epoch!==musicEpoch)return;
+      musicProbe=false;
+      if(!speakerOn || document.hidden)return;
+      // The capture stream carries silence too. Only the player knows a real pause.
+      var busy=info && typeof info.playing==='boolean' ? info.playing : spotAudioOn || musicBusy;
+      if(busy || musicBusy!==busy){
+        idleAt=Date.now();powerOffSent=false;cancelPowerAlert();
+        if(ecoOn)exitEcoMode();
+      }
+      musicBusy=busy;
+      if(force && info && info.playing===false && !busy) force();
+    });
+  }
+  function powerAlert(){
+    if(powerCountdown || powerOffSent || document.hidden)return;
+    powerDeadline=Date.now()+30000;
+    function tick(){
+      var limit=window.StandbyMgr.powerOffMs();
+      if(document.hidden || !limit || Date.now()-idleAt<limit-30000 || musicBusy){
+        cancelPowerAlert();return;
+      }
+      var seconds=Math.ceil((powerDeadline-Date.now())/1000);
+      if(seconds>0){
+        $('offWarning').hidden=false;
+        $('offWarning').textContent='Desligando em '+seconds+' s · Pressione qualquer tecla para cancelar';
+        return;
+      }
+      cancelPowerAlert();
+      var requestedAt=idleAt;
+      function finish(){
+        if(!document.hidden && !musicBusy && requestedAt===idleAt &&
+            window.StandbyMgr.powerOffMs()===limit && Date.now()-idleAt>=limit)triggerTvPowerOff();
+      }
+      if(speakerOn)refreshPlayback(finish);else finish();
+    }
+    powerCountdown=setInterval(tick,1000);tick();
+  }
 
   function registerExtraTvKeys() {
     try {
       if (window.tizen && window.tizen.tvinputdevice && window.tizen.tvinputdevice.registerKey) {
-        var keys = ['0', 'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaTrackNext', 'MediaTrackPrevious', 'MediaFastForward', 'MediaRewind'];
+        var keys = ['0','1','2','3','4','5','6','7','8','9','MediaPlayPause','MediaPlay','MediaPause','MediaTrackNext','MediaTrackPrevious','MediaFastForward','MediaRewind'];
         for (var i = 0; i < keys.length; i++) {
           try { window.tizen.tvinputdevice.registerKey(keys[i]); } catch (e) {}
         }
@@ -1097,9 +1172,12 @@
     var a = $('spotAudio');
     if (!a || !window.StandbyMgr || !speakerOn || document.hidden) return;
     if (!window.StandbyMgr.spotifyTvAudio()) return;
-    spotAudioOn = true;
+    spotAudioOn=false;
+    a.onplaying=function(){if(speakerOn && !document.hidden)spotAudioOn=true;};
+    a.onpause=function(){spotAudioOn=false;};
     try {
       a.onerror = a.onended = function () {
+        spotAudioOn=false;
         if (!speakerOn || document.hidden) return;
         clearTimeout(speakerRetryTimer);
         speakerRetryTimer = setTimeout(function () {
@@ -1110,8 +1188,8 @@
       a.src = window.StandbyMgr.spotifyAudioUrl();
       a.volume = 1.0;
       var pr = a.play();
-      if (pr && pr.catch) pr.catch(function () {});
-    } catch (e) {}
+      if(pr && pr.catch)pr.catch(function(){if(a.onerror && !spotAudioOn)a.onerror();});
+    } catch(e){spotAudioOn=false;}
   }
 
   function stopSpotAudio() {
@@ -1121,7 +1199,7 @@
     var a = $('spotAudio');
     if (a) {
       try {
-        a.onerror = a.onended = null;
+        a.onplaying = a.onpause = a.onerror = a.onended = null;
         a.pause();
         a.removeAttribute('src');
         a.load();
@@ -1132,11 +1210,19 @@
   function toggleSpeaker() {
     if (ecoOn) exitEcoMode();
     if (!window.StandbyMgr) return;
-    speakerOn = !speakerOn;
+    idleAt=Date.now();powerOffSent=false;cancelPowerAlert();
+    musicEpoch++; musicProbe=false;
+    speakerOn=!speakerOn; musicBusy=speakerOn;
     if (speakerOn) {
       showSpeakerToast('Caixinha ligada!', true);
-      window.StandbyMgr.setSpeakerPower(true, function () {
-        if (speakerOn && !document.hidden) startSpotAudio();
+      var epoch=musicEpoch;
+      window.StandbyMgr.setSpeakerPower(true, function(ok) {
+        if(epoch!==musicEpoch || !speakerOn)return;
+        if(!ok){
+          speakerOn=false;musicBusy=false;stopSpotAudio();
+          showSpeakerToast('Caixinha indisponível · verifique o PC',false);return;
+        }
+        if(!document.hidden){startSpotAudio();refreshPlayback();}
       });
     } else {
       stopSpotAudio();
@@ -1163,6 +1249,7 @@
     return false;
   }
 
+  var themeKey='';
   function applyHomeBgTheme() {
     var hb = $('homeBg');
     if (!hb || !window.StandbyMgr) return;
@@ -1185,7 +1272,7 @@
         veil.style.background = 'linear-gradient(180deg, rgba(248,249,252,' + lTop + ') 0%, rgba(244,246,251,' + lMid + ') 48%, rgba(238,241,248,' + lBot + ') 100%)';
       }
     }
-    var blurPx = SM.wallpaperBlur() || 0;
+    var blurPx=Prefs.liteUI()?0:(SM.wallpaperBlur()||0);
     var mains = hb.querySelectorAll('.hb-slide .main');
     for (var i = 0; i < mains.length; i++) {
       mains[i].style.webkitFilter = mains[i].style.filter = blurPx > 0 ? ('blur(' + blurPx + 'px)') : '';
@@ -1194,9 +1281,8 @@
   }
 
   function fastMediaSrc(p, SM) {
-    // Prefer direct cached LAN URL when online (off-thread decoding, zero giant base64 strings on main thread!)
-    if (SM && SM.isOnline() && p.remoteUrl) return p.remoteUrl;
-    return p.src || p.remoteUrl || '';
+    if (p.src) return p.src;
+    return (SM && SM.isOnline()) ? p.remoteUrl || '' : '';
   }
 
   function homeBgMediaList() {
@@ -1230,6 +1316,7 @@
     clearTimeout(homeBgTimer);
     homeBgTimer = 0;
     homeBgRunning = false;
+    bgRun++;
     var hb = $('homeBg');
     if (!hb) return;
     var vids = hb.querySelectorAll('video');
@@ -1238,6 +1325,11 @@
     }
   }
 
+  var bgRun=0,lastInteraction=0;
+  function lightMode(){
+    setClass(body,'lightweight',Prefs.liteUI());
+    themeKey='';layoutKey=null;
+  }
   function updateHomeBg(forceRestart) {
     var hb = $('homeBg');
     if (!hb) return;
@@ -1253,16 +1345,21 @@
       stopHomeBg();
       return;
     }
-    var sig = (SM ? SM.wallpaperFit() + ':' + SM.wallpaperPin() + ':' + SM.wallpaperIntervalSec() + ':' : '') + list.map(function (x) { return x.id; }).join(',');
+    var sig = (SM ? SM.galleryGeneration()+':'+SM.isOnline()+':'+SM.wallpaperFit() + ':' + SM.wallpaperPin() + ':' + SM.wallpaperIntervalSec() + ':' : '') + list.map(function (x) { return x.id; }).join(',');
     if (homeBgRunning && !forceRestart && sig === homeBgSig) return;
     homeBgSig = sig;
     stopHomeBg();
-    homeBgRunning = true;
+    homeBgRunning=true;
+    var runId=bgRun;
     var slides = hb.querySelectorAll('.hb-slide');
     if (slides.length < 2) return;
 
     function step() {
+      if(runId!==bgRun)return;
       if (!homeBgRunning || document.hidden || saverOn || ambientOn || ecoOn) { stopHomeBg(); return; }
+      if(Prefs.liteUI() && Date.now()-lastInteraction<550 && hasClass(slides[homeBgFront],'on')){
+        homeBgTimer=setTimeout(step,650);return;
+      }
       var item = list[homeBgIdx++ % list.length];
       var nextIdx = homeBgFront === 0 ? 1 : 0;
       var back = slides[nextIdx], front = slides[homeBgFront];
@@ -1270,12 +1367,12 @@
       fillSlide(back, item, SM && SM.wallpaperFit() === 'cover');
       applyHomeBgTheme();
       setTimeout(function () {
-        if (!homeBgRunning) return;
+        if(!homeBgRunning || runId!==bgRun)return;
         setClass(back, 'on', true);
         setClass(front, 'on', false);
         var oldS = front;
         homeBgFront = nextIdx;
-        setTimeout(function () { clearSlideVideos(oldS); if (oldS && !hasClass(oldS, 'on')) oldS.innerHTML = ''; }, 1100);
+        setTimeout(function(){if(runId===bgRun && oldS && !hasClass(oldS,'on')){clearSlideVideos(oldS);oldS.innerHTML='';}},1100);
       }, 80);
       var wait = (item.kind === 'video' || item.kind === 'gif')
         ? (SM && SM.mediaDurationMs() ? SM.mediaDurationMs() : 180000)
@@ -1356,8 +1453,13 @@
     return [
       {label: 'Abrir Hub antigo da Samsung', value: '›', okOnly: true,
         step: function () { goSamsungHome(); }},
-      {label: 'Caixinha de som (Botão 0)', value: speakerOn ? 'Ligada' : 'Desligada', okOnly: true,
-        step: function () { closeSheets(); toggleSpeaker(); }},
+      {label:'Atalhos numéricos',value:'Legenda e edição',opens:true,numbers:true,
+       step:function(d){if(d>=0)openNumbers(1);}},
+      {label:'Modo leve',toggle:Prefs.liteUI(),step:function(){
+        Prefs.set('liteUI',!Prefs.liteUI());lightMode();updateHomeBg(true);renderCards();
+      }},
+      {label:'Medir fluidez por 30 s',value:'Iniciar',okOnly:true,
+       step:function(){closeSheets();startMeasure();}},
       {label: 'Personalizar Wallpaper', value: homeModeLabel(SM.homeMode()), opens: true, wpCustom: true,
         step: function (d) { if (d >= 0) openWallpaperSettings(); }},
       {label: 'Fotos, Vídeos e Wallpaper (QR)', value: cnt ? (cnt + (cnt === 1 ? ' item' : ' itens')) : 'Configurar', opens: true, standbyQr: true,
@@ -1398,7 +1500,7 @@
   function goSamsungHome() {
     allowOldHub = true;
     clearSelfHomeGuards();
-    closeMiniSpot(true);
+    if (speakerOn) toggleSpeaker();
     closeStandbyQR(false);
     dismissChoice();
     if (sheetOpen()) closeSheets();
@@ -1431,7 +1533,7 @@
     var list = SM.photos();
     var stEl = $('qrStatus');
     if (SM.isOnline()) {
-      stEl.textContent = '● Conectado ao PC  ·  ' + list.length + (list.length === 1 ? ' mídia pronta' : ' mídias prontas');
+      stEl.textContent=SM.syncStatus() || ('● Conectado ao PC · '+list.length+' mídia(s) disponível(is)');
       setClass(stEl, 'online', true);
     } else {
       stEl.textContent = '○ Servidor do PC offline  ·  ' + list.length + (list.length === 1 ? ' mídia salva na TV' : ' mídias salvas na TV');
@@ -1522,9 +1624,9 @@
     if (standbyBtn === 0) { startStandbyNow(); return; }
     if (standbyBtn === 1) {
       toast('Sincronizando mídias…');
-      if (window.StandbyMgr) window.StandbyMgr.sync(true, function (ok) {
+      if(window.StandbyMgr)window.StandbyMgr.sync(true,function(ok,detail){
         renderStandbyQR();
-        toast(ok ? 'Galeria sincronizada com o PC' : 'PC offline — usando mídias salvas na TV');
+        toast(detail || (ok?'Galeria sincronizada com o PC':'Falha ao sincronizar · galeria anterior mantida'));
       });
       return;
     }
@@ -1726,7 +1828,6 @@
     el('div', 'saver-hud', s);
     applyClockVisuals(s);
     applySaverBrightness();
-    positionMiniSpot();
     startClockSecTicker();
     var front = a;
     var currentPos = -1;
@@ -1804,10 +1905,11 @@
     setClass($('perf'),'detailed',on&&perfFull);
     if(on&&!perfID&&window.requestAnimationFrame)perfID=window.requestAnimationFrame(tickFPS);
     if(!on){
+      if(!perfID && perfStart===null && !$('frameBars').children.length)return;
       if(perfID)window.cancelAnimationFrame(perfID);
       perfID=0;perfFrames=0;perfStart=null;perfHistory=[];
       $('appFrames').textContent='–'; $('appTime').textContent='Medindo…'; $('appLow').textContent='';
-      if($('frameBars').children.length) $('frameBars').innerHTML='';
+      if($('frameBars').children.length)$('frameBars').innerHTML='';
     } else if(!$('frameBars').children.length){
       for(var j=0;j<24;j++)el('i','sample',$('frameBars'));
     }
@@ -1828,7 +1930,12 @@
     setClass($('quotes'), 'hide', st.zone === Z.TOP && st.top >= 3);
     layoutCards();
     list = $('cards').children;
-    for (i = 0; i < list.length; i++) setClass(list[i], 'focus', st.zone === Z.CARDS && st.card === i);
+    var nextCard=st.zone===Z.CARDS?list[st.card]:null;
+    if(highlightedCard!==nextCard){
+      if(highlightedCard)setClass(highlightedCard,'focus',false);
+      if(nextCard)setClass(nextCard,'focus',true);
+      highlightedCard=nextCard;
+    }
     list = $('tiles').children;
     for (i = 0; i < list.length; i++) setClass(list[i], 'focus', st.zone === Z.SHELF && st.shelf === i);
     revealShelf();
@@ -1845,8 +1952,9 @@
     focusRows($('citypick'), st.city, st.zone === Z.CITY);
     focusRows($('keypick'), st.key, st.zone === Z.KEY);
     setClass(body, 'drawer-open', st.zone === Z.DRAWER);
-    applyHomeBgTheme();
-    followSoon();
+    var theme=[hasClass(body,'night'),st.zone===Z.DRAWER].join(':');
+    if(themeKey!==theme){themeKey=theme;applyHomeBgTheme();}
+    if(!homeUsesStandbyBg() && cards.length && photoOf(st.card)!==bgUrl)followSoon();
   }
 
   function focusRows(sheet, index, on) {
@@ -1926,6 +2034,7 @@
   }
 
   // MARK: - Picks and background
+  // The catalogue has no 24-title truncation; image allocation is windowed.
 
   var cardArt = [];   // each card's poster address as drawn
 
@@ -1936,7 +2045,7 @@
     // TVmaze's picks (no TMDB key) are one list of shows: "Shows" stands alone as its name, and no tab takes focus.
     var only = homeShowsPicks() && !localPicks.length && !Prefs.topClock() && Data.showsOnly();
     if (!localPicks.length && !Data.hasKey() && st.tab !== (only ? 2 : 0)) { st.tab = only ? 2 : 0; st.card = 0; }
-    var list = (!homeShowsPicks() || Prefs.topClock()) ? [] : listing(TAB_KIND[st.tab]);
+    var list=(!homeShowsPicks()||Prefs.topClock())?[]:listing(TAB_KIND[st.tab]);
     var holder = $('cards');
     setClass(body, 'no-picks', !list.length);
     placeButtons();   // the small clock comes and goes with the picks
@@ -1947,6 +2056,7 @@
     // The poster's address too: a style picked in Posters with ratings changes it for the same picks.
     for (var i = 0; same && i < list.length; i++) same = list[i].id === cards[i].id && list[i].backdrop === cards[i].backdrop && list[i].meta === cards[i].meta && Data.poster(list[i], 'w342') === cardArt[i];
     if (same && holder.children.length === list.length) return;
+    layoutKey=null; highlightedCard=null;
     cards = list;
     cardArt = [];
     holder.innerHTML = '';
@@ -1957,8 +2067,7 @@
       var poster = el('div', 'layer', img);
       var art = Data.poster(p, 'w342');
       cardArt.push(art);
-      poster.style.backgroundImage = 'url(' + (art || Data.image(p.backdrop, 'w780')) + ')';
-      if (Data.rated(art)) ratedPoster(poster, p, art);
+      // Materialize artwork only for the viewport and its immediate neighbours.
       el('div', 'layer back', img);
       addCardAppBadge(img, p);
       el('div', 'name', card, (pinned.indexOf(p.id)>=0?'★  ':'')+I18N.name(p.title));
@@ -1979,6 +2088,7 @@
     node.style.backgroundPosition = '50% 100%';
     var probe = new Image();
     probe.onerror = function () {
+      if (!node.parentNode || !node.parentNode.parentNode || !node.parentNode.parentNode.hasAttribute('data-loaded') || !$('cards').contains(node)) return;
       Data.posterFailed(art);
       var plain = Data.poster(p, 'w342');
       for (var i = 0; i < cards.length; i++) if (cards[i] === p && cardArt[i] === art) cardArt[i] = plain;   // no need to draw the row again
@@ -1993,7 +2103,11 @@
    * row scrolls a card at a time (the holder slides), and the cards at the edges lose their text. Only the holder's
    * transform and the backdrop's opacity animate: the widths change at once (older TVs).
    */
-  function layoutCards() {
+  var layoutKey=null,highlightedCard=null;
+  function layoutCards(){
+    var key=[st.card,cards.length,rtl,Prefs.liteUI(),document.hidden].join(':');
+    if(layoutKey===key)return;
+    layoutKey=key;
     var holder = $('cards'), nodes = holder.children, left = 80, scroll = Math.max(0, st.card - 2) * 360;
     for (var i = 0; i < nodes.length; i++) {
       var wide = i === st.card, w = wide ? 1040 : 320, n = nodes[i], at = left - scroll;
@@ -2001,9 +2115,21 @@
       n.style.width = w + 'px';
       setClass(n, 'wide', wide);
       setClass(n, 'edge', at < 0 || at > 1740);
-      if (wide && !n.getAttribute('data-back') && cards[i]) {
-        n.setAttribute('data-back', '1');
-        n.querySelector('.back').style.backgroundImage = 'url(' + Data.image(cards[i].backdrop, 'w1280') + ')';
+      var near=!document.hidden && at+w >= -360 && at<=2280;
+      if(near && !n.hasAttribute('data-loaded')){
+        var poster=n.querySelector('.layer'), art=cardArt[i];
+        n.setAttribute('data-loaded','1');
+        poster.style.backgroundImage='url('+(art || Data.image(cards[i].backdrop,'w780'))+')';
+        if(Data.rated(art))ratedPoster(poster,cards[i],art);
+      }else if(!near && n.hasAttribute('data-loaded')){
+        n.removeAttribute('data-loaded');
+        n.querySelector('.layer').style.backgroundImage='';
+      }
+      if(wide && near && !n.hasAttribute('data-back')){
+        n.setAttribute('data-back','1');
+        n.querySelector('.back').style.backgroundImage='url('+Data.image(cards[i].backdrop,Prefs.liteUI()?'w780':'w1280')+')';
+      }else if((!wide || !near) && n.hasAttribute('data-back')){
+        n.removeAttribute('data-back');n.querySelector('.back').style.backgroundImage='';
       }
       left += w + 40;
     }
@@ -2014,12 +2140,12 @@
 
   /** A card's photo for the background ('' without cards): small, unless Background blur is off. */
   function photoOf(i) {
-    return cards.length ? Data.image(cards[i].backdrop, Prefs.blur() === 3 ? 'w1280' : 'w300') : '';
+    return cards.length ? Data.image(cards[i].backdrop, !Prefs.liteUI() && Prefs.blur() === 3 ? 'w1280' : 'w300') : '';
   }
 
   /** The focused pick's photo as the background: drawn tiny and stretched, it's already as soft as a heavy blur. */
   function backdrop(url) {
-    if (homeUsesStandbyBg()) return;
+    if(homeUsesStandbyBg() || document.hidden)return;
     if (url === bgUrl) return;
     bgUrl = url;
     var next = bgFront === 'bgA' ? 'bgB' : 'bgA';
@@ -2037,7 +2163,7 @@
       if (bgImg !== img) return;
       var canvas = $(next), ctx = canvas.getContext('2d');
       // 96, 48 or 24 wide: the smaller, the blurrier once stretched. Off: the photo as it is (up to 1280).
-      canvas.width = Prefs.blur() === 3 ? Math.min(1280, img.width) : 96 >> Prefs.blur();
+      canvas.width = !Prefs.liteUI() && Prefs.blur() === 3 ? Math.min(1280, img.width) : 96 >> Prefs.blur();
       canvas.height = Math.round(canvas.width * 9 / 16);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       setClass(canvas, 'on', true);
@@ -2159,7 +2285,6 @@
     drawerInputs = drawerItems.length;
     drawerItems.push({label: tr('All Apps'), symbol: 'apps', run: openApps});
     drawerItems.push({label: 'Standby', symbol: 'bedtime', run: startStandbyNow});
-    drawerItems.push({label: 'Mini Spotify (0)', symbol: 'speaker', run: function () { closeDrawer(); openMiniSpot(); }});
     drawerItems.push({label: tr('Home Settings'), symbol: 'settings', run: openSettings});
     if (TV.canOpenSettings) drawerItems.push({label: tr('TV Settings'), symbol: 'tv_settings', run: tvSettings});
     // samsung_hub_shortcut: where another tool made Free My TV the TV's Home app, the Home key no longer opens Smart
@@ -2395,6 +2520,8 @@
   }
 
   function settingRows() {
+    if(settingsPage==='numbers')return numberRows();
+    if(settingsPage==='assign')return assignRows();
     if (settingsPage === 'quotes') return quoteRows();
     if (settingsPage === 'clock') return clockSettingsRows();
     if (settingsPage === 'homeclock') return homeClockSettingsRows();
@@ -2435,7 +2562,7 @@
       {label: tr('Picks per tab'), value: String(I18N.digits(Prefs.cards())),
         step: function (d) { Prefs.set('cards', 3 + (Prefs.cards() - 3 + (d || 1) + 4) % 4); renderCards(); }},
       {label: tr('Cartoons and anime'), toggle: !Prefs.hideAnimation(),
-        step: function () { Prefs.set('hideAnimation', !Prefs.hideAnimation()); Data.refresh(); }},
+        step: function () { Prefs.set('hideAnimation', !Prefs.hideAnimation()); collectPicks(); renderCards(); Data.refresh(); }},
       // Trakt, with the person's own API app in config.properties: OK signs in with a code, or (twice) out.
       Trakt.available() ? {label: 'Trakt', value: accountValue(Trakt, function () { return trf('{url}, code {code}', {url: Trakt.url, code: Trakt.code}); }),
         okOnly: true, step: function () { accountOk(Trakt, 'Trakt'); }} : null,
@@ -2480,7 +2607,7 @@
       for (var j = 0; j < sv.length; j++) {
         (function (key, name) {
           rows.push({label: name, toggle: !Prefs.serviceOff(key),
-            step: function () { Prefs.setServiceOff(key, !Prefs.serviceOff(key)); Data.refresh(); Data.settingsChanged(); }});
+            step:function(){Prefs.setServiceOff(key,!Prefs.serviceOff(key));collectPicks();renderCards();Data.refresh();Data.settingsChanged();}});
         })(sv[j].key, sv[j].name);
       }
     }
@@ -2598,7 +2725,7 @@
     box.innerHTML = '';
     var title = el('div', 'title', box);
     sym('settings', title);
-    title.appendChild(document.createTextNode(settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Relógio do Standby' : settingsPage === 'homeclock' ? 'Relógio da Área de Trabalho' : settingsPage === 'wallpaper' ? 'Personalizar Wallpaper' : tr('Home Settings')));
+    title.appendChild(document.createTextNode(settingsPage==='numbers'?'Atalhos numéricos':settingsPage==='assign'?'Escolher atalho '+editingNumber:settingsPage === 'quotes' ? tr('Quotes widget') : settingsPage === 'clock' ? 'Relógio do Standby' : settingsPage === 'homeclock' ? 'Relógio da Área de Trabalho' : settingsPage === 'wallpaper' ? 'Personalizar Wallpaper' : tr('Home Settings')));
     var list = el('div', 'list', box), holder = el('div', 'rows', list);
     rowsNow = settingRows();
     list.style.height = Math.min(rowsNow.length, 7) * 78 + 'px';
@@ -2614,7 +2741,7 @@
       }
       hover(row, Z.SETTINGS, i);
     }
-    el('div', 'hint', box, tr('OK or the arrows change the value.'));
+    el('div','hint',box,settingsPage==='numbers'?'OK para editar · 0 alterna o Spotify':settingsPage==='assign'?'OK para salvar · Voltar para cancelar':tr('OK or the arrows change the value.'));
     updateFocus();
   }
 
@@ -2630,6 +2757,7 @@
   }
 
   function openSettings() {
+    returnFromNumbers=false;
     st.zone = Z.SETTINGS;
     st.row = 0;
     settingsPage = '';
@@ -3269,10 +3397,10 @@
   function activate() {
     if(standbyOpen){actStandbyQR();return;}
     if(actionCard){actChoice();return;}
-    if(perfFull){perfFull=false;updateFPS();return;}
+    if(perfFull){perfFull=false;closeDrawer();startMeasure();return;}
     switch (st.zone) {
       case Z.TOP:
-        if (st.top < 3) return;
+        if (st.top === 0) { wholeCatalogue(); return; } if (st.top < 3) return;
         if (st.top === 3) { var box2 = boxTV(); if (box2) launcher(box2.id, boxLabel())(); }
         else if (st.top === 4) { st.zone = Z.SHELF; openDrawer(); st.drawer = firstPort(); updateFocus(); }
         else openSettings();
@@ -3339,14 +3467,15 @@
         if (dx) st.shelf = Math.max(0, Math.min(shelf.length, st.shelf + dx));
         else if (dy > 0) { openDrawer(); return; }
         else if (dy < 0) {
-          if (cards.length) { st.zone = Z.CARDS; st.card = nearest(cardNodes, centerX(tiles[st.shelf])); }
+          syncShelf(true);
+          if (cards.length) {st.zone=Z.CARDS;st.card=serviceFocus?0:nearest(cardNodes, centerX(tiles[st.shelf]));}
           else { st.zone = Z.TOP; st.top = tabsOn() ? st.tab : 3; }
         }
         break;
       case Z.CARDS:
         if (dx) st.card = Math.max(0, Math.min(cards.length - 1, st.card + dx));
         else if (dy < 0) { st.zone = Z.TOP; st.top = tabsOn() ? st.tab : 3; }   // TVmaze's picks have no tabs
-        else { st.zone = Z.SHELF; st.shelf = nearest(tiles, centerX(cardNodes[st.card])); }
+        else {st.zone=Z.SHELF; if(!serviceFocus && !combined)st.shelf=nearest(tiles,centerX(cardNodes[st.card]));}
         break;
       case Z.TOP:
         if (dx) {
@@ -3409,6 +3538,13 @@
     if (st.zone === Z.CITY) { closeCities(false); return; }
     if (st.zone === Z.KEY) { if (keyAsking) askRemoveKey(false); else closeKey(); return; }
     if (st.zone === Z.ABOUT) { closeAbout(); return; }
+    if(st.zone===Z.SETTINGS && settingsPage==='assign'){openNumbers(editingNumber); return;}
+    if(st.zone===Z.SETTINGS && settingsPage==='numbers'){
+      if(returnFromNumbers){closeSheets();return;}
+      settingsPage=''; renderSettings();
+      for(var j=0;j<rowsNow.length;j++)if(rowsNow[j].numbers)st.row=j;
+      updateFocus();return;
+    }
     if (st.zone === Z.SETTINGS && settingsPage === 'quotes') { closeQuotes(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'clock') { closeClockSettings(); return; }
     if (st.zone === Z.SETTINGS && settingsPage === 'homeclock') { closeHomeClockSettings(); return; }
@@ -3554,7 +3690,6 @@
     clearTimeout(saverTimer);
     stopSaverVideos();
     setClass($('saver'), 'on', false);
-    positionMiniSpot();
     updateHomeBg(false);
     startHomeSecTicker();
   }
@@ -3580,7 +3715,6 @@
     setTVScreenSaver(false);
     applyClockVisuals(a);
     applySaverBrightness();
-    positionMiniSpot();
     startClockSecTicker();
     ambientTimer = setInterval(tickAmbient, 30000);
     tickAmbient();
@@ -3604,13 +3738,13 @@
     ambientOn = false;
     clearInterval(ambientTimer);
     clearInterval(clockSecTimer); clockSecTimer = 0;
-    positionMiniSpot();
     updateHomeBg(false);
     startHomeSecTicker();
     setClass($('ambient'), 'on', false);
   }
 
   function poke(ok) {
+    cancelPowerAlert();
     idleAt = Date.now(); powerOffSent = false;
     if (ecoOn) { exitEcoMode(); return true; }
     if (ambientOn) { hideAmbient();updateFPS(); return true; }
@@ -3622,10 +3756,68 @@
   }
 
   // MARK: - Keys
-
+  var editingNumber=1,returnFromNumbers=false;
+  function shortcutTargets(){
+    var out=[{id:'__auto__',title:'Automático (barra de favoritos)'},{id:'',title:'Sem atalho'}];
+    orderedInputs().forEach(function(x){out.push({id:'input:'+x.key,title:x.label||'TV ao vivo',target:x.id});});
+    apps.forEach(function(x){out.push({id:'app:'+x.id,title:x.title,target:x.id});});
+    return out;
+  }
+  function numberTarget(n,options){
+    var map=Prefs.numberKeys(),id=map[n];
+    if(id===undefined || id==='__auto__'){
+      var fav=shelf[n-1];
+      if(fav) return {id:'__auto__',title:fav.title+' (Favorito #'+n+')',appTitle:fav.title,target:fav.id,auto:true};
+      return {id:'__auto__',title:'Sem favorito na posição '+n,auto:true};
+    }
+    if(!id)return options[1];
+    for(var i=0;i<options.length;i++)if(options[i].id===id)return options[i];
+    return {id:id,title:'Indisponível · editar'};
+  }
+  function openNumbers(n){
+    if(st.zone!==Z.SETTINGS){returnFromNumbers=true;st.zone=Z.SETTINGS;setClass($('settings'),'open',true);}
+    settingsPage='numbers';st.row=n;renderSettings();
+  }
+  function numberRows(){
+    var opts=shortcutTargets(),rows=[{label:'0  ·  Spotify',value:speakerOn?'Caixinha ligada':'Caixinha desligada',okOnly:true,step:toggleSpeaker}];
+    for(var n=1;n<=9;n++)(function(k){
+      var current=numberTarget(k,opts);
+      var focusIdx=current.auto?0:Math.max(0,opts.indexOf(current));
+      rows.push({label:'Tecla '+k,value:current.title,opens:true,step:function(d){
+        if(d<0)return; editingNumber=k;settingsPage='assign';st.row=focusIdx;renderSettings();
+      }});
+    })(n);
+    return rows;
+  }
+  function assignRows(){
+    var opts=shortcutTargets(),current=numberTarget(editingNumber,opts);
+    return opts.map(function(item){return {label:item.title,okOnly:true,value:current.id===item.id?'✓ Atual':'',step:function(){
+      var map=Object.assign({},Prefs.numberKeys());
+      if(item.id==='__auto__') delete map[editingNumber];
+      else map[editingNumber]=item.id;
+      if(!Prefs.putShortcuts(map)){toast('Não foi possível gravar o atalho.');return;}
+      openNumbers(editingNumber);toast('Tecla '+editingNumber+' · '+item.title);
+    }};});
+  }
+  function numberPress(n){
+    if(!n){handleMiniSpotKey(48);return;}
+    var target=numberTarget(n,shortcutTargets());
+    if(!target.target){openNumbers(n);return;}
+    launcher(target.target,target.appTitle||target.title)();
+  }
   document.addEventListener('keydown', function (e) {
-    var k = e.keyCode;
-    if (handleMiniSpotKey(k)) { e.preventDefault(); return; }
+    if(powerCountdown){cancelPowerAlert();poke(false);e.preventDefault();return;}
+    lastInteraction=Date.now();
+    var k=e.keyCode,field=e.target||document.activeElement;
+    if(k>=96 && k<=105) k-=48;
+    if(k>=48 && k<=57){
+      if(standbyEditing || typing(k) || e.isComposing || (field && (/^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName)||field.isContentEditable)))return;
+      if(standbyOpen || actionCard || sheetOpen() || perfFull)return;
+      e.preventDefault(); if(e.repeat)return;
+      if(k===48){handleMiniSpotKey(48);return;}
+      poke(false);numberPress(k-48);return;
+    }
+    if(handleMiniSpotKey(k)){e.preventDefault();return;}
     if (handleStandbyKey(k)) { e.preventDefault(); return; }
     if (poke(k === TV.keys.ok)) { e.preventDefault(); return; }   // the first press only wakes the screen (or OK watches)
     if (typing(k)) return;
@@ -3664,6 +3856,7 @@
     renderTop();
     renderQuotes();
     cards = [];
+    if(st.zone===Z.SHELF) {serviceFocus=selectedService();shelfContext=shelf[st.shelf]?shelf[st.shelf].id:'+';refreshShelf=false;combined=false;}
     renderCards();
     renderShelf();
     renderDrawer();
@@ -3688,6 +3881,8 @@
       Data.setApps(apps);
       collectPicks();
       pickShelf();
+      refreshShelf=true;
+      st.shelf=Math.min(st.shelf,shelf.length);
       TV.inputs(function (list2) {
         inputs = list2;
         if (done) done();
@@ -3748,11 +3943,16 @@
   document.addEventListener('visibilitychange', function () {
     // Going behind another app or coming back, the screensaver goes: coming back (Back from Netflix, say, which is no
     // relaunch) shows the home screen, never a screensaver that started while the app was out of sight.
+    if(document.hidden){
+      cancelPowerAlert();musicEpoch++;musicProbe=false;
+      clearTimeout(shelfPending);shelfPending=0;clearTimeout(bgTimer);stopMeasure();
+      stopSpotAudio();bgImg=null;bgUrl=null;
+    }
     hideSaver();
     hideAmbient();
-    exitEcoMode(); updateFPS(); if(document.hidden){dismissChoice();stopHomeBg();stopHomeSecTicker();if(spotAudioOn)stopSpotAudio();checkSelfHomeReturn();return;}
+    exitEcoMode(); updateFPS(); if(document.hidden){layoutCards();dismissChoice();stopHomeBg();stopHomeSecTicker();if(spotAudioOn)stopSpotAudio();checkSelfHomeReturn();return;}
     clearSelfHomeGuards(); allowOldHub = false; if(TV.returnHome)TV.returnHome(Prefs.homeReturns());
-    idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(speakerOn && !spotAudioOn)startSpotAudio(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    shelfContext=null; idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(speakerOn && !spotAudioOn)startSpotAudio(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
     if (!apps.length || Date.now() - lastAppsLoadAt > 300000) { lastAppsLoadAt = Date.now(); loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); if (homeShowsPicks()) Data.refresh(); }); } else { updateFocus(); if (homeShowsPicks()) Data.refresh(); }
@@ -3771,7 +3971,7 @@
       if (standbyOpen) renderStandbyQR();
       if (st.zone === Z.SETTINGS) renderSettings();
       var nowPicks = homeShowsPicks();
-      if (nowPicks !== lastHomePicks) { lastHomePicks = nowPicks; cards = []; renderCards(); }
+      if (nowPicks !== lastHomePicks) { lastHomePicks = nowPicks; cards = []; shelfContext=null; renderCards(); updateHomeBg(true); }
       updateHomeBg(false);
       applyHomeClockVisuals();
       if (saverOn) { applyClockVisuals($('saver')); applySaverBrightness(); startClockSecTicker(); var sc=$('saver').querySelector('.clock'); if(sc)tickSaverClock(sc); }
@@ -3787,6 +3987,7 @@
       if (!document.hidden && !standbyOpen && !ecoOn) window.StandbyMgr.sync(false);
     }, 30000);
   }
+  lightMode();
   I18N.set(Prefs.language());
   direction();
   I18N.setClock(Prefs.clockFormat());
@@ -3809,17 +4010,30 @@
     restInDrawer();
     Data.refresh();
   });
-  setInterval(function () {
-    if (resting()) return;
-    var pOffLimit = window.StandbyMgr ? window.StandbyMgr.powerOffMs() : 1200000;
-    if (pOffLimit > 0 && !document.hidden && !powerOffSent) {
-      var elapsedIdle = Date.now() - idleAt;
-      if (elapsedIdle >= pOffLimit) { triggerTvPowerOff(); return; }
-      if (ecoOn && (pOffLimit - elapsedIdle) <= 45000 && $('ecoMsg')) {
-        $('ecoMsg').textContent = 'Desligando a TV em breve… Pressione qualquer tecla para cancelar';
-        setClass($('ecoMsg'), 'fade', false);
-      }
+  var measureId=0;
+  function stopMeasure(){if(measureId)window.cancelAnimationFrame(measureId);measureId=0;}
+  function startMeasure(){
+    stopMeasure();
+    var start=null,prev=0,gaps=[],slow=0;
+    function frame(t){
+      measureId=0;
+      if(document.hidden || saverOn || ambientOn || ecoOn)return;
+      if(start===null)start=t;
+      else{var gap=t-prev;gaps.push(gap);if(gap>50)slow++;}
+      prev=t;
+      if(t-start<30000){measureId=window.requestAnimationFrame(frame);return;}
+      gaps.sort(function(a,b){return a-b;});
+      var p95=gaps[Math.ceil(gaps.length*.95)-1]||0;
+      toast('Free My TV · '+(1000*gaps.length/(t-start)).toFixed(1)+' FPS · P95 '+Math.round(p95)+' ms · Máx. '+Math.round(gaps[gaps.length-1]||0)+' ms · '+slow+' acima de 50 ms');
     }
+    toast('Medindo por 30 s · navegue pela tela inicial');
+    measureId=window.requestAnimationFrame(frame);
+  }
+  setInterval(function () {
+    if(document.hidden || resting())return;
+    if(speakerOn)refreshPlayback();
+    var pOffLimit=window.StandbyMgr ? window.StandbyMgr.powerOffMs():0;
+    if(pOffLimit>0 && !powerOffSent && !musicBusy && Date.now()-idleAt>=pOffLimit-30000)powerAlert();
     if (ecoOn) return;
     checkNight();
     if (homeShowsPicks() || Prefs.weather() || Prefs.quotes()) Data.refresh();
@@ -3827,7 +4041,7 @@
     // Only on screen: behind another app nobody presses our keys, so idleAt grows old and the screensaver would start
     // there, turning photos every 12 s for nothing while Netflix or YouTube plays.
     var ecoLimit = window.StandbyMgr ? window.StandbyMgr.ecoMs() : 600000;
-    if (ecoLimit > 0 && !spotAudioOn && !document.hidden && Date.now() - idleAt >= ecoLimit) {
+    if (ecoLimit > 0 && !musicBusy && !powerCountdown && !document.hidden && Date.now() - idleAt >= ecoLimit) {
       enterEcoMode();
       return;
     }
