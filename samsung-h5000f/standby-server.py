@@ -6,6 +6,7 @@ Free My TV — Servidor Local de Standby, Wallpaper e Configurações (H5000F v2
 - Personalização completa do Relógio (fonte, fundo, cores livres, contorno, brilho/sombra, opacidade, segundos)
 - Backup automático das preferências da TV para nunca perder configurações ao fechar ou atualizar
 """
+import array
 import atexit
 import base64
 import ctypes
@@ -15,6 +16,7 @@ import json
 import mimetypes
 import os
 import pathlib
+import queue
 import re
 import secrets
 import shutil
@@ -43,6 +45,7 @@ LIBRESPOT_EXE = LIBRESPOT_DIR / "go-librespot.exe"
 LIBRESPOT_DATA = LIBRESPOT_DIR / "data"
 LIBRESPOT_PORT = 3678
 LIBRESPOT_ZC_PORT = 54025
+LIBRESPOT_PA_PORT = 4713
 MAX_JSON_BODY = 256 * 1024
 MAX_TVPREFS_BYTES = 64 * 1024
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -368,7 +371,7 @@ def save_secrets(sec):
     tmp.replace(SECRETS_FILE)
 
 
-# MARK: - Dedicated Spotify Connect Speaker (go-librespot — appears as a standalone speaker in Spotify!)
+# MARK: - Dedicated Silent PulseAudio TCP Sink + Spotify Connect Speaker (TV-Only Audio, ZERO PC Sound!)
 SPOTIFY_LOCK = threading.Lock()
 LIBRESPOT_PROC = None
 LIBRESPOT_LOG_FH = None
@@ -377,12 +380,345 @@ SPEAKER_ENABLED = False
 LIBRESPOT_AUTH_MODE = "zeroconf"  # zeroconf | device_auth
 
 
+class PulseAudioTcpSink:
+    """
+    Pure-Python PulseAudio Native TCP Server (protocol v15) on 127.0.0.1.
+    Receives raw 44.1 kHz stereo float32 PCM directly from go-librespot over localhost TCP
+    and streams 16-bit stereo PCM exclusively to the Samsung TV (/api/spotify/audio.wav).
+    go-librespot NEVER opens Windows/PC speakers, so ZERO sound ever plays on the PC!
+    """
+
+    SAMPLE_RATE = 44100
+    CHANNELS = 2
+    CHUNK_MS = 40
+    # 44100 * 0.040 = 1764 stereo frames -> 1764 * 2 * 4 = 14112 float32 bytes -> 7056 int16 bytes
+    REQ_BYTES = 14112
+    SILENCE_PCM16 = bytes(7056)
+
+    def __init__(self, port=LIBRESPOT_PA_PORT):
+        self.port = port
+        self._lock = threading.Lock()
+        self._sock = None
+        self._running = False
+        self._volume = 1.0
+        self._subs = set()
+        self._active_streams = 0
+
+    def is_active(self):
+        with self._lock:
+            return self._active_streams > 0
+
+    def _set_stream_active(self, st_dict, active):
+        prev = bool(st_dict.get("active"))
+        if prev == bool(active):
+            return
+        st_dict["active"] = bool(active)
+        with self._lock:
+            self._active_streams = max(0, self._active_streams + (1 if active else -1))
+
+    def ensure_started(self):
+        with self._lock:
+            if self._running and self._sock is not None:
+                return self.port
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", self.port))
+            except OSError:
+                s.bind(("127.0.0.1", 0))
+                self.port = s.getsockname()[1]
+            s.listen(4)
+            self._sock = s
+            self._running = True
+            threading.Thread(target=self._accept_loop, args=(s,), name="PulseSinkAccept", daemon=True).start()
+            return self.port
+
+    def stop(self):
+        with self._lock:
+            self._running = False
+            s = self._sock
+            self._sock = None
+        if s:
+            try:
+                s.close()
+            except Exception:
+                pass
+        self.flush_subscribers()
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=24)
+        with self._lock:
+            self._subs.add(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self._lock:
+            self._subs.discard(q)
+
+    def flush_subscribers(self):
+        with self._lock:
+            subs = list(self._subs)
+        for q in subs:
+            while True:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+
+    def _broadcast_float32(self, raw_f32):
+        usable = (len(raw_f32) // 4) * 4
+        if usable <= 0:
+            return
+        with self._lock:
+            subs = list(self._subs)
+            vol = self._volume
+        if not subs:
+            return
+        floats = array.array("f")
+        floats.frombytes(raw_f32[:usable])
+        gain = vol * 32767.0
+        pcm16 = array.array(
+            "h",
+            (32767 if v >= 32767.0 else (-32768 if v <= -32768.0 else int(v)) for v in (s * gain for s in floats)),
+        )
+        pcm_bytes = pcm16.tobytes()
+        for q in subs:
+            if q.full():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+            try:
+                q.put_nowait(pcm_bytes)
+            except queue.Full:
+                pass
+
+    def _accept_loop(self, srv_sock):
+        while self._running:
+            try:
+                conn, _addr = srv_sock.accept()
+            except OSError:
+                break
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            threading.Thread(target=self._handle_client, args=(conn,), name="PulseSinkClient", daemon=True).start()
+
+    @staticmethod
+    def _recv_exact(conn, n):
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = conn.recv(n - len(buf))
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _handle_client(self, conn):
+        send_lock = threading.Lock()
+        state = {"active": False, "closed": False}
+
+        def send_pkt(channel, payload):
+            hdr = struct.pack(">IIQI", len(payload), channel, 0, 0)
+            with send_lock:
+                conn.sendall(hdr + payload)
+
+        def send_reply(tag, body=b""):
+            send_pkt(0xFFFFFFFF, b"L" + struct.pack(">I", 2) + b"L" + struct.pack(">I", tag) + body)
+
+        def send_started(stream_idx=0):
+            send_pkt(0xFFFFFFFF, b"L" + struct.pack(">I", 86) + b"L" + struct.pack(">I", 0xFFFFFFFF) + b"L" + struct.pack(">I", stream_idx))
+
+        def send_request(stream_idx=0, nbytes=self.REQ_BYTES):
+            send_pkt(
+                0xFFFFFFFF,
+                b"L" + struct.pack(">I", 61) + b"L" + struct.pack(">I", 0xFFFFFFFF)
+                + b"L" + struct.pack(">I", stream_idx) + b"L" + struct.pack(">I", nbytes),
+            )
+
+        def pacer():
+            step = self.CHUNK_MS / 1000.0
+            next_t = time.monotonic() + step
+            while not state["closed"] and self._running:
+                now = time.monotonic()
+                if now < next_t:
+                    time.sleep(min(0.02, next_t - now))
+                    continue
+                if now - next_t > 0.25:
+                    next_t = now + step
+                else:
+                    next_t += step
+                if state["active"]:
+                    try:
+                        send_request(0, self.REQ_BYTES)
+                    except OSError:
+                        break
+
+        threading.Thread(target=pacer, name="PulseSinkPacer", daemon=True).start()
+        try:
+            while self._running:
+                hdr = self._recv_exact(conn, 20)
+                if not hdr:
+                    break
+                length, ch, _offset, _flags = struct.unpack(">IIQI", hdr)
+                data = self._recv_exact(conn, length) if length else b""
+                if data is None:
+                    break
+                if ch != 0xFFFFFFFF:
+                    self._broadcast_float32(data)
+                    continue
+                if len(data) < 10:
+                    continue
+                op = struct.unpack(">I", data[1:5])[0]
+                tag = struct.unpack(">I", data[6:10])[0]
+
+                if op == 8:  # OpAuth -> negotiate v15
+                    send_reply(tag, b"L" + struct.pack(">I", 15))
+                elif op == 9:  # OpSetClientName
+                    send_reply(tag, b"L" + struct.pack(">I", 1))
+                elif op == 10:  # OpLookupSink
+                    send_reply(tag, b"L" + struct.pack(">I", 0))
+                elif op == 20:  # OpGetServerInfo (v15)
+                    body = (
+                        b"t" + b"pulseaudio\x00"
+                        + b"t" + b"15.0\x00"
+                        + b"t" + b"fmtv\x00"
+                        + b"t" + b"localhost\x00"
+                        + b"a" + struct.pack(">BBI", 5, 2, self.SAMPLE_RATE)
+                        + b"t" + b"fmtv_tv_speaker\x00"
+                        + b"t" + b"fmtv_tv_speaker.monitor\x00"
+                        + b"L" + struct.pack(">I", 1)
+                        + b"m" + bytes([2, 1, 2])
+                    )
+                    send_reply(tag, body)
+                elif op in (21, 22):  # OpGetSinkInfo / OpGetSinkInfoList (v15)
+                    body = (
+                        b"L" + struct.pack(">I", 0)
+                        + b"t" + b"fmtv_tv_speaker\x00"
+                        + b"t" + b"TV Samsung Speaker\x00"
+                        + b"a" + struct.pack(">BBI", 5, 2, self.SAMPLE_RATE)
+                        + b"m" + bytes([2, 1, 2])
+                        + b"L" + struct.pack(">I", 0)
+                        + b"v" + bytes([2]) + struct.pack(">II", 0x10000, 0x10000)
+                        + b"0"
+                        + b"L" + struct.pack(">I", 0)
+                        + b"t" + b"fmtv_tv_speaker.monitor\x00"
+                        + b"U" + struct.pack(">Q", 20000)
+                        + b"t" + b"fmtv\x00"
+                        + b"L" + struct.pack(">I", 0)
+                        + b"P" + b"N"
+                        + b"U" + struct.pack(">Q", 20000)
+                        + b"V" + struct.pack(">I", 0x10000)
+                        + b"L" + struct.pack(">I", 0)
+                        + b"L" + struct.pack(">I", 65537)
+                        + b"L" + struct.pack(">I", 0xFFFFFFFF)
+                    )
+                    send_reply(tag, body)
+                elif op == 35:  # OpSubscribe
+                    send_reply(tag)
+                elif op == 3:  # OpCreatePlaybackStream (v15)
+                    self._set_stream_active(state, False)
+                    body = (
+                        b"L" + struct.pack(">I", 0)
+                        + b"L" + struct.pack(">I", 0)
+                        + b"L" + struct.pack(">I", self.REQ_BYTES * 2)
+                        + b"L" + struct.pack(">I", self.REQ_BYTES * 8)
+                        + b"L" + struct.pack(">I", self.REQ_BYTES * 4)
+                        + b"L" + struct.pack(">I", 0)
+                        + b"L" + struct.pack(">I", self.REQ_BYTES)
+                        + b"a" + struct.pack(">BBI", 5, 2, self.SAMPLE_RATE)
+                        + b"m" + bytes([2, 1, 2])
+                        + b"L" + struct.pack(">I", 0)
+                        + b"t" + b"fmtv_tv_speaker\x00"
+                        + b"0"
+                        + b"U" + struct.pack(">Q", 20000)
+                    )
+                    send_reply(tag, body)
+                elif op == 29:  # OpGetSinkInputInfo (v15)
+                    with self._lock:
+                        v32 = max(0, min(0x10000, int(round(self._volume * 0x10000))))
+                    body = (
+                        b"L" + struct.pack(">I", 0)
+                        + b"t" + b"Spotify\x00"
+                        + b"L" + struct.pack(">I", 0)
+                        + b"L" + struct.pack(">I", 1)
+                        + b"L" + struct.pack(">I", 0)
+                        + b"a" + struct.pack(">BBI", 5, 2, self.SAMPLE_RATE)
+                        + b"m" + bytes([2, 1, 2])
+                        + b"v" + bytes([2]) + struct.pack(">II", v32, v32)
+                        + b"U" + struct.pack(">Q", 20000)
+                        + b"U" + struct.pack(">Q", 20000)
+                        + b"t" + b"copy\x00"
+                        + b"t" + b"fmtv\x00"
+                        + b"0"
+                        + b"P" + b"N"
+                    )
+                    send_reply(tag, body)
+                elif op == 37:  # OpSetSinkInputVolume
+                    if len(data) >= 17 and data[15:16] == b"v":
+                        cnt = data[16]
+                        if cnt > 0 and len(data) >= 17 + 4 * cnt:
+                            vols = [struct.unpack(">I", data[17 + 4 * i : 21 + 4 * i])[0] for i in range(cnt)]
+                            avg = sum(vols) / float(cnt)
+                            with self._lock:
+                                self._volume = max(0.0, min(1.0, avg / 65536.0))
+                    send_reply(tag)
+                elif op == 41:  # OpCorkPlaybackStream
+                    corked = len(data) >= 16 and data[15:16] == b"1"
+                    send_reply(tag)
+                    if corked:
+                        self._set_stream_active(state, False)
+                        self.flush_subscribers()
+                    else:
+                        self._set_stream_active(state, True)
+                        send_started(0)
+                elif op == 42:  # OpFlushPlaybackStream
+                    self._set_stream_active(state, False)
+                    self.flush_subscribers()
+                    send_reply(tag)
+                elif op == 4:  # OpDeletePlaybackStream
+                    self._set_stream_active(state, False)
+                    self.flush_subscribers()
+                    send_reply(tag)
+                else:
+                    send_reply(tag)
+        except OSError:
+            pass
+        finally:
+            state["closed"] = True
+            self._set_stream_active(state, False)
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+PULSE_SINK = PulseAudioTcpSink(LIBRESPOT_PA_PORT)
+
+
+def close_tv_native_spotify():
+    """Close Samsung's built-in Spotify TV app if running so it never hijacks speaker mode."""
+    with LOCK:
+        st = load_state()
+    tv_ip = st.get("tvIp") or "192.168.0.13"
+    if not is_private_lan_ip(tv_ip):
+        return
+    for app_id in ("3201606009684", "rJeHak5zRg.Spotify"):
+        try:
+            req = urllib.request.Request(f"http://{tv_ip}:8001/api/v2/applications/{app_id}", method="DELETE")
+            with urllib.request.urlopen(req, timeout=1.5):
+                pass
+        except Exception:
+            pass
+
+
 def _sanitize_speaker_name(name):
     clean = re.sub(r"[^A-Za-z0-9À-ÿ _().-]", "", str(name or "")).strip()[:32]
     return clean or "TV Samsung"
 
 
-def _write_librespot_config(device_name, auth_mode="zeroconf"):
+def _write_librespot_config(device_name, auth_mode="zeroconf", pa_port=LIBRESPOT_PA_PORT):
     LIBRESPOT_DATA.mkdir(parents=True, exist_ok=True)
     safe_name = _sanitize_speaker_name(device_name).replace("'", "")
     if auth_mode == "device_auth":
@@ -392,7 +728,8 @@ def _write_librespot_config(device_name, auth_mode="zeroconf"):
     cfg = (
         f"device_name: '{safe_name}'\n"
         f"device_type: speaker\n"
-        f"audio_backend: wasapi\n"
+        f"audio_backend: pulseaudio\n"
+        f"audio_backend_runtime_socket: 'tcp:127.0.0.1:{pa_port}'\n"
         f"bitrate: 320\n"
         f"zeroconf_enabled: true\n"
         f"zeroconf_port: {LIBRESPOT_ZC_PORT}\n"
@@ -448,6 +785,25 @@ def _start_dnssd_unlocked(device_name):
         return None
 
 
+def _kill_stray_librespot():
+    if os.name != "nt":
+        return
+    try:
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "go-librespot.exe"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            startupinfo=si,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
 def stop_librespot():
     global LIBRESPOT_PROC, LIBRESPOT_LOG_FH
     with SPOTIFY_LOCK:
@@ -465,6 +821,7 @@ def stop_librespot():
                 proc.kill()
             except Exception:
                 pass
+    _kill_stray_librespot()
     if log_fh:
         try:
             log_fh.close()
@@ -472,7 +829,12 @@ def stop_librespot():
             pass
 
 
-atexit.register(stop_librespot)
+def _cleanup_on_exit():
+    stop_librespot()
+    PULSE_SINK.stop()
+
+
+atexit.register(_cleanup_on_exit)
 
 
 def ensure_librespot(force_restart=False, auth_mode=None):
@@ -497,7 +859,8 @@ def ensure_librespot(force_restart=False, auth_mode=None):
             lf.unlink(missing_ok=True)
         except OSError:
             pass
-        _write_librespot_config(dev_name, LIBRESPOT_AUTH_MODE)
+        pa_port = PULSE_SINK.ensure_started()
+        _write_librespot_config(dev_name, LIBRESPOT_AUTH_MODE, pa_port=pa_port)
         try:
             si = None
             if os.name == "nt":
@@ -506,9 +869,12 @@ def ensure_librespot(force_restart=False, auth_mode=None):
                 si.wShowWindow = 0
             log_path = LIBRESPOT_DATA / "go-librespot.log"
             LIBRESPOT_LOG_FH = open(log_path, "wb")
+            pa_env = os.environ.copy()
+            pa_env["PULSE_SERVER"] = f"tcp:127.0.0.1:{pa_port}"
             LIBRESPOT_PROC = subprocess.Popen(
                 [str(LIBRESPOT_EXE), "--config_dir", str(LIBRESPOT_DATA)],
                 cwd=str(LIBRESPOT_DIR),
+                env=pa_env,
                 stdout=LIBRESPOT_LOG_FH,
                 stderr=subprocess.STDOUT,
                 startupinfo=si,
@@ -533,6 +899,8 @@ def set_speaker_power(on):
     global SPEAKER_ENABLED
     if on:
         SPEAKER_ENABLED = True
+        PULSE_SINK.ensure_started()
+        threading.Thread(target=close_tv_native_spotify, daemon=True).start()
         proc = ensure_librespot(force_restart=False)
         if not proc:
             return False
@@ -550,6 +918,7 @@ def set_speaker_power(on):
         except Exception:
             pass
         stop_librespot()
+        PULSE_SINK.flush_subscribers()
         return True
 
 
@@ -595,8 +964,9 @@ def get_spotify_state(force=False):
         "pairCode": "",
         "mdnsActive": bool(DNSSD_PROC and DNSSD_PROC.poll() is None),
         "zeroconfPort": LIBRESPOT_ZC_PORT,
-        "tvAudioEnabled": tv_audio,
-        "hasAudioExe": AUDIO_EXE.is_file(),
+        "tvAudioEnabled": True,
+        "hasAudioExe": True,
+        "pcAudioMuted": True,
     }
     if not SPEAKER_ENABLED:
         return out
@@ -1439,10 +1809,9 @@ MOBILE_HTML = r"""<!doctype html>
       </div>
     </div>
     <div class="row">
-      <label for="selSpotAudio">Áudio nos alto-falantes da TV</label>
-      <select id="selSpotAudio">
-        <option value="true">Sim (tocar na TV)</option>
-        <option value="false">Não</option>
+      <label for="selSpotAudio">Saída de áudio da caixinha</label>
+      <select id="selSpotAudio" disabled>
+        <option value="true" selected>Somente na TV (PC mudo)</option>
       </select>
     </div>
     <div id="spotPairBox" style="display:none;margin-top:10px;padding:12px;border-radius:12px;background:rgba(74,163,255,.12);border:1px solid rgba(74,163,255,.35)">
@@ -1453,7 +1822,7 @@ MOBILE_HTML = r"""<!doctype html>
       <button class="btn ok" id="spotPairBtn" type="button">🔗 Vincular conta (spotify.com/pair)</button>
       <button class="btn danger" id="spotLogoutBtn" type="button">Desconectar conta</button>
     </div>
-    <div class="sub" style="margin-top:8px">Funciona como uma caixa de som independente (<strong>Spotify Connect</strong>): basta escolher <strong>TV Samsung</strong> no Spotify do celular — não precisa abrir o Spotify no PC.</div>
+    <div class="sub" style="margin-top:8px">Funciona como uma caixa de som exclusiva da TV (<strong>Spotify Connect</strong>): o som sai <strong>somente na TV</strong> (nunca no PC) e não abre o app do Spotify.</div>
   </div>
 </div>
 <div class="status" id="status"></div>
@@ -1752,7 +2121,7 @@ function render() {
   $('selEco').value = String(st.ecoMin !== undefined ? st.ecoMin : 10);
   $('selPowerOff').value = String(st.powerOffMin !== undefined ? st.powerOffMin : 20);
   $('selSaverBright').value = String(st.saverBrightness !== undefined ? st.saverBrightness : 100);
-  $('selSpotAudio').value = String(st.spotifyTvAudio !== false);
+  $('selSpotAudio').value = 'true';
   const pBtn = $('pairTvBtn');
   if (pBtn) {
     pBtn.textContent = manifest.tvPaired ? '✓ TV Pareada (Reparear)' : 'Parear TV (1×)';
@@ -1956,7 +2325,7 @@ async function saveSettings() {
     ecoMin: Number($('selEco').value),
     powerOffMin: Number($('selPowerOff').value),
     saverBrightness: Number($('selSaverBright').value),
-    spotifyTvAudio: $('selSpotAudio').value === 'true',
+    spotifyTvAudio: true,
     showClock: $('selClock').value === 'true',
     clockStyle: $('selClockStyle').value,
     clockFont: $('selClockFont').value,
@@ -2248,46 +2617,36 @@ class Handler(BaseHTTPRequestHandler):
             if not SPEAKER_ENABLED:
                 self._send_json(503, {"error": "speaker off"})
                 return
-            if not AUDIO_EXE.is_file():
-                self._send_json(404, {"error": "audio capture helper missing"})
-                return
-            ls_pid = get_librespot_pid()
-            if ls_pid <= 0:
-                self._send_json(503, {"error": "speaker starting"})
-                return
+            PULSE_SINK.ensure_started()
+            ensure_librespot(force_restart=False)
             self.send_response(200)
             self._cors()
             self.send_header("Content-Type", "audio/wav")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
-            proc = None
+            # 44-byte streaming WAV header: 44100 Hz, 16-bit signed PCM, 2 channels (stereo)
+            wav_hdr = (
+                b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 44100 * 4, 4, 16)
+                + b"data" + struct.pack("<I", 0xFFFFFFFF)
+            )
+            sub_q = PULSE_SINK.subscribe()
             try:
-                cmd = [str(AUDIO_EXE), "--pid", str(ls_pid)] if ls_pid > 0 else [str(AUDIO_EXE)]
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    bufsize=0,
-                )
-                while True:
-                    chunk = proc.stdout.read(8192)
-                    if not chunk:
-                        break
+                self.wfile.write(wav_hdr)
+                self.wfile.flush()
+                while SPEAKER_ENABLED:
+                    wait_s = 0.20 if PULSE_SINK.is_active() else 0.04
+                    try:
+                        chunk = sub_q.get(timeout=wait_s)
+                    except queue.Empty:
+                        chunk = PULSE_SINK.SILENCE_PCM16
                     self.wfile.write(chunk)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:
-                if proc:
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=2)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
+                PULSE_SINK.unsubscribe(sub_q)
             self.close_connection = True
             return
 
@@ -2610,7 +2969,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(body.get("saverBrightness"), (int, float)) and -80 <= body["saverBrightness"] <= 100:
                     s["saverBrightness"] = int(body["saverBrightness"])
                 if isinstance(body.get("spotifyTvAudio"), bool):
-                    s["spotifyTvAudio"] = body["spotifyTvAudio"]
+                    s["spotifyTvAudio"] = True
                 if isinstance(body.get("showClock"), bool):
                     s["showClock"] = body["showClock"]
                 if body.get("clockStyle") in ("glass", "dark", "none", "outline", "pill", "neon"):
@@ -2723,9 +3082,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
     load_state()
+    _kill_stray_librespot()
     ip = detect_lan_ip()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"Free My TV Standby Server v3.3 rodando em http://{ip}:{PORT}/ (Caixinha sob demanda pelo botao 0)", flush=True)
+    print(f"Free My TV Standby Server v3.3.7 rodando em http://{ip}:{PORT}/ (Caixinha TV-only via PulseAudio TCP, botao 0)", flush=True)
     print(f"Pasta de midia: {PHOTOS_DIR}", flush=True)
     try:
         server.serve_forever()
@@ -2733,6 +3093,7 @@ def main():
         pass
     finally:
         stop_librespot()
+        PULSE_SINK.stop()
         server.server_close()
 
 

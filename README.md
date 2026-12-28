@@ -7,7 +7,8 @@ E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjung
 - **Wallpapers na tela inicial:** aceita fotos, GIFs e vídeos em qualidade original no fundo, com ajuste de escurecer/clarear, desfoque e tela limpa enquanto carrega.
 - **Stand-by:** mostra suas mídias com atalhos no controle (`↑` / `↓` troca a imagem e `←` / `→` muda o brilho, escurecendo primeiro só o fundo até 10% e só depois o relógio).
 - **Relógios:** o da tela inicial e o do stand-by podem ser personalizados separados (fonte, negrito, tamanho, posição, cor, contorno, sombra e fundo).
-- **Extras:** economia de energia, auto-desligar, atalhos nos números `1` a `9` ligados aos apps favoritos, botão `0` pra caixinha do Spotify e uns ajustes pra deixar a TV mais leve.
+- **Caixinha Spotify (botão `0`):** liga ou desliga a TV como caixa de som no Spotify Connect sem abrir o app do Spotify e mandando o áudio exclusivo pros alto-falantes da TV (sem tocar som nenhum no PC).
+- **Extras:** economia de energia, auto-desligar, atalhos nos números `1` a `9` ligados aos apps favoritos e uns ajustes pra deixar a TV mais leve.
 
 ## Como rodar e personalizar pelo site
 
@@ -25,6 +26,7 @@ Com o servidor rodando, abra esse endereço no navegador (ou leia o **QR Code** 
 - **Wallpaper da tela inicial:** escolhe slideshow ou mídia fixa, ajuste na tela, escurecer/clarear e desfoque, vendo a prévia ali mesmo.
 - **Relógios (Home e Stand-by):** muda fonte, tamanho, cor, contorno, sombra, posição e estilo de fundo com prévia ao vivo.
 - **Stand-by e energia:** ajusta o tempo pra entrar em stand-by, brilho, economia de energia, desligamento automático e tem botão pra testar o stand-by ou desligar a TV na hora.
+- **Caixinha Spotify:** liga/desliga a caixinha, muda o nome dela no Spotify e controla a música — o som sai só na TV e o PC fica silencioso.
 
 ## Créditos
 

@@ -558,8 +558,8 @@ window.StandbyMgr = (function () {
         x.send('{}');
       } catch (e) { if (done) done(false); }
     },
-    spotifyTvAudio: function () { return prefs.spotifyTvAudio !== false; },
-    setSpotifyTvAudio: function (on) { prefs.spotifyTvAudio = !!on; savePrefs(); },
+    spotifyTvAudio: function () { return true; },
+    setSpotifyTvAudio: function () { prefs.spotifyTvAudio = true; savePrefs(); },
     spotifyAudioUrl: function () { return serverUrl + '/api/spotify/audio.wav?t=' + Date.now(); },
     setSpeakerPower: function (on, done) {
       try {
@@ -596,22 +596,6 @@ window.StandbyMgr = (function () {
         };
         x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
         x.send(JSON.stringify({ action: action }));
-      } catch (e) { if (done) done(false); }
-    },
-    launchSpotifyPc: function (done) {
-      try {
-        var x = new XMLHttpRequest(), over = false;
-        x.open('POST', serverUrl + '/api/spotify/launch-pc', true);
-        x.timeout = 4500;
-        x.setRequestHeader('Content-Type', 'application/json');
-        x.setRequestHeader('X-FMTV-Client', '1');
-        x.onreadystatechange = function () {
-          if (x.readyState !== 4 || over) return;
-          over = true;
-          if (done) done(x.status === 200);
-        };
-        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
-        x.send('{}');
       } catch (e) { if (done) done(false); }
     },
     showClock: function () { return prefs.showClock !== false; },

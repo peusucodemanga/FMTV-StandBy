@@ -1106,15 +1106,29 @@
     selfHomeGuard1 = selfHomeGuard2 = selfHomeGuard3 = 0;
   }
 
+  function closeNativeSpotifyOnTv() {
+    var ids = ['3201606009684', 'rJeHak5zRg.Spotify'];
+    for (var i = 0; i < ids.length; i++) {
+      try {
+        var x = new XMLHttpRequest();
+        x.open('DELETE', 'http://127.0.0.1:8001/api/v2/applications/' + ids[i], true);
+        x.timeout = 1800;
+        x.send();
+      } catch (e) {}
+    }
+  }
+
   function checkSelfHomeReturn() {
     clearSelfHomeGuards();
     if (!document.hidden || allowOldHub) return;
     if (!TV.canReturnHome || !Prefs.homeReturns()) return;
     if (TV.isWatching && TV.isWatching()) return;
     if (Date.now() - launchedExternalAt < 4000) return;
+    if (speakerOn) closeNativeSpotifyOnTv();
     function snap() {
       if (!document.hidden || allowOldHub) return;
       if ((TV.isWatching && TV.isWatching()) || Date.now() - launchedExternalAt < 4000) return;
+      if (speakerOn) closeNativeSpotifyOnTv();
       if (TV.comeBack) TV.comeBack();
     }
     selfHomeGuard1 = setTimeout(snap, 160);
@@ -1142,6 +1156,7 @@
         idleAt=Date.now();powerOffSent=false;cancelPowerAlert();
         if(ecoOn)exitEcoMode();
       }
+      if(busy && !spotAudioOn) startSpotAudio();
       musicBusy=busy;
       if(force && info && info.playing===false && !busy) force();
     });
@@ -1199,7 +1214,6 @@
     speakerRetryTimer = 0;
     var a = $('spotAudio');
     if (!a || !window.StandbyMgr || !speakerOn || document.hidden) return;
-    if (!window.StandbyMgr.spotifyTvAudio()) return;
     spotAudioOn=false;
     a.onplaying=function(){if(speakerOn && !document.hidden)spotAudioOn=true;};
     a.onpause=function(){spotAudioOn=false;};
@@ -1242,6 +1256,7 @@
     musicEpoch++; musicProbe=false;
     speakerOn=!speakerOn; musicBusy=speakerOn;
     if (speakerOn) {
+      closeNativeSpotifyOnTv();
       showSpeakerToast('Caixinha ligada!', true);
       var epoch=musicEpoch;
       window.StandbyMgr.setSpeakerPower(true, function(ok) {
