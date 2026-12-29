@@ -37,7 +37,7 @@ function SpotifySpeaker(dataDir, opts) {
   this.opts = opts || {};
 
   this.deviceId = '';
-  this.deviceName = 'TV Peu';
+  this.deviceName = 'Minha TV';
   this.username = '';
   this.storedCred = null;
 
@@ -133,7 +133,7 @@ SpotifySpeaker.prototype._saveCreds = function () {
 };
 
 SpotifySpeaker.prototype.setDeviceName = function (name) {
-  var clean = String(name || '').replace(/[^A-Za-z0-9À-ÿ _().-]/g, '').trim().slice(0, 32) || 'TV Peu';
+  var clean = String(name || '').replace(/[^A-Za-z0-9À-ÿ _().-]/g, '').trim().slice(0, 32) || 'Minha TV';
   this.deviceName = clean;
   this._saveCreds();
   if (this.enabled && this.connected) {
@@ -179,7 +179,7 @@ SpotifySpeaker.prototype.getState = function () {
     connected: !!this.connected,
     hasCreds: !!(this.username && this.storedCred && this.storedCred.length),
     userName: this.username || '',
-    deviceName: this.deviceName || 'TV Peu',
+    deviceName: this.deviceName || 'Minha TV',
     playing: !!(this.isPlaying && !this.isPaused),
     paused: !!this.isPaused,
     stopped: !this.isPlaying,

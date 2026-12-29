@@ -58,7 +58,7 @@ var DEFAULT_SETTINGS = {
   powerOffMin: 20,
   saverBrightness: 100,
   spotifyTvAudio: true,
-  spotifyDeviceName: 'TV Peu',
+  spotifyDeviceName: 'Minha TV',
   fitMode: 'contain',
   showClock: true,
   clockStyle: 'glass',

@@ -489,7 +489,7 @@
     <div class="row">
       <label for="inpSpotName">Nome da caixa no Spotify</label>
       <div style="display:flex;gap:6px;width:58%">
-        <input id="inpSpotName" type="text" value="TV Peu" maxlength="32" style="flex:1;min-width:0;background:var(--card2);color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px">
+        <input id="inpSpotName" type="text" value="Minha TV" maxlength="32" style="flex:1;min-width:0;background:var(--card2);color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px">
         <button class="btn" id="saveSpotNameBtn" type="button" style="padding:7px 10px;font-size:12px">Salvar</button>
       </div>
     </div>
@@ -1295,12 +1295,12 @@
     if (document.activeElement !== $('inpSpotName') && sp.deviceName) $('inpSpotName').value = sp.deviceName;
     $('spotTitle').textContent = !sp.speakerOn
       ? 'Caixinha desligada (aperte 0 na TV para ligar)'
-      : (sp.title || ('Caixinha "' + (sp.deviceName || 'TV Peu') + '" ligada na TV'));
+      : (sp.title || ('Caixinha "' + (sp.deviceName || 'Minha TV') + '" ligada na TV'));
     $('spotProgressTxt').textContent = !sp.speakerOn
       ? 'Roda 100% na TV (sem PC) · Aperte 0 no controle ou clique acima'
       : (sp.durationMs > 0
         ? (fmtMs(sp.progressMs) + ' / ' + fmtMs(sp.durationMs) + (sp.artist ? ' · ' + sp.artist : ''))
-        : ('Abra o Spotify → Dispositivos → selecione "' + (sp.deviceName || 'TV Peu') + '"'));
+        : ('Abra o Spotify → Dispositivos → selecione "' + (sp.deviceName || 'Minha TV') + '"'));
     $('spotPlayBtn').textContent = sp.playing ? '⏸' : '▶';
     if (sp.coverUrl && /^https:\/\/i\.scdn\.co\//.test(sp.coverUrl)) {
       $('spotCover').src = sp.coverUrl;
@@ -1334,7 +1334,7 @@
   $('spotFwd10Btn').onclick = () => spotCmd('seek_fwd');
   $('spotNextBtn').onclick = () => spotCmd('next');
   $('saveSpotNameBtn').onclick = async () => {
-    const name = ($('inpSpotName').value || '').trim() || 'TV Peu';
+    const name = ($('inpSpotName').value || '').trim() || 'Minha TV';
     try { applySpotifyState(await rpc('spotify_config', { deviceName: name })); notify('Renomeada para "' + name + '"!'); }
     catch (e) { notify(e.message); }
   };
