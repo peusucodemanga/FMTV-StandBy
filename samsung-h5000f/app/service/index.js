@@ -442,6 +442,7 @@ function startService() {
     for (var i = 0; i < st.photos.length; i++) {
       var p = st.photos[i];
       var fn = p && typeof p.filename === 'string' ? path.basename(p.filename) : '';
+      if (fn && known[fn]) { changed = true; continue; } // deduplicate any duplicate filename entry
       var fp = fn ? path.join(photosDir, fn) : '';
       if (fn && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
         p.filename = fn;
@@ -557,11 +558,11 @@ function startService() {
     var pid = crypto.randomBytes(6).toString('hex');
     var fn = pid + ext;
     var dest = path.join(photosDir, fn);
+    var st = loadState(); // Load BEFORE moving into photosDir so auto-discover never duplicates!
     fs.renameSync(tmpPath, dest);
     var info = ALLOWED_EXT[ext];
     var dims = info[1] !== 'video' ? probeImageDims(dest) : [0, 0];
     var cleanName = String(origName || 'Midia').replace(/[\\/:"*?<>|]/g, '').trim().slice(0, 60) || 'Midia';
-    var st = loadState();
     var entry = {
       id: pid,
       name: cleanName,
@@ -1135,6 +1136,20 @@ function startService() {
           return speaker.logout().then(function () {
             sendJson(req, res, 200, { ok: true, state: speaker.getState() });
           });
+        }
+        if (p === '/api/spotify/import-creds') {
+          // Loopback-only one-time migration helper (NOT exposed on remote bridge; write-only)
+          var imported = false;
+          if (body.username && body.storedCred) {
+            imported = speaker.importCredentials(body.username, body.storedCred, body.deviceId || '');
+            if (body.deviceName) speaker.setDeviceName(body.deviceName);
+          }
+          if (typeof body.tvToken === 'string' && body.tvToken.trim()) {
+            var secImp = loadSecrets();
+            secImp.tvToken = body.tvToken.trim();
+            saveSecrets(secImp);
+          }
+          return sendJson(req, res, 200, { ok: true, imported: imported, hasCreds: !!(speaker.username && speaker.storedCred) });
         }
         if (p === '/api/tv-pair') {
           return doPairTv().then(function (r) { sendJson(req, res, 200, r); });
