@@ -1153,6 +1153,71 @@
     }, durationMs || 3000);
   }
 
+  function loadSpotStream(seq, positionMs, volume, wantPaused) {
+    var a = $('spotAudio');
+    if (!a || !window.StandbyMgr || !seq) return;
+    if (!speakerOn) speakerOn = true;
+    idleAt = Date.now(); powerOffSent = false; cancelPowerAlert();
+    if (ecoOn) exitEcoMode();
+    spotCurrentSeq = seq;
+    var mySeq = seq;
+    var seekSec = Math.max(0, (Number(positionMs) || 0) / 1000);
+    var paused = !!wantPaused;
+    var startedPlay = false;
+    spotLastReportAt = 0;
+    try {
+      a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = null;
+      a.pause();
+      a.volume = typeof volume === 'number' ? Math.max(0, Math.min(1, volume)) : 1.0;
+      a.src = window.StandbyMgr.spotifyStreamUrl(mySeq);
+      function tryStart() {
+        if (startedPlay || spotCurrentSeq !== mySeq || paused || document.hidden) return;
+        startedPlay = true;
+        try {
+          var p2 = a.play();
+          if (p2 && p2.catch) p2.catch(function () { startedPlay = false; });
+        } catch (e) { startedPlay = false; }
+      }
+      a.onloadedmetadata = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        if (seekSec > 0.8) {
+          try { a.currentTime = seekSec; } catch (e) {}
+        }
+        tryStart();
+      };
+      a.oncanplay = tryStart;
+      a.onplaying = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        spotAudioOn = true; musicBusy = true;
+        window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'playing', positionMs: Math.round((a.currentTime || 0) * 1000) });
+      };
+      a.onpause = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        spotAudioOn = false;
+      };
+      a.ontimeupdate = function () {
+        if (spotCurrentSeq !== mySeq || a.paused) return;
+        var now = Date.now();
+        if (now - spotLastReportAt >= 2500) {
+          spotLastReportAt = now;
+          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'timeupdate', positionMs: Math.round((a.currentTime || 0) * 1000) });
+        }
+      };
+      a.onended = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        spotAudioOn = false;
+        window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'ended' });
+      };
+      a.onerror = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        spotAudioOn = false;
+        window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'error' });
+      };
+      a.load();
+      if (seekSec <= 0.8) tryStart();
+    } catch (e) {}
+  }
+
   function handleOnTvSpotifyEvent(ev) {
     if (!ev || !ev.type) return;
     if (ev.type === 'manifest_changed') {
@@ -1183,62 +1248,7 @@
     var a = $('spotAudio');
     if (!a || !window.StandbyMgr) return;
     if (ev.type === 'load' && ev.seq) {
-      if (!speakerOn) speakerOn = true;
-      idleAt = Date.now(); powerOffSent = false; cancelPowerAlert();
-      if (ecoOn) exitEcoMode();
-      spotCurrentSeq = ev.seq;
-      var mySeq = ev.seq;
-      var seekSec = Math.max(0, (Number(ev.positionMs) || 0) / 1000);
-      var wantPaused = !!ev.paused;
-      spotLastReportAt = 0;
-      try {
-        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = null;
-        a.pause();
-        a.volume = typeof ev.volume === 'number' ? Math.max(0, Math.min(1, ev.volume)) : 1.0;
-        a.src = window.StandbyMgr.spotifyStreamUrl(mySeq);
-        a.onloadedmetadata = function () {
-          if (spotCurrentSeq !== mySeq) return;
-          if (seekSec > 0.5) {
-            try { a.currentTime = seekSec; } catch (e) {}
-          }
-          if (!wantPaused && !document.hidden) {
-            var p2 = a.play();
-            if (p2 && p2.catch) p2.catch(function () {});
-          }
-        };
-        a.onplaying = function () {
-          if (spotCurrentSeq !== mySeq) return;
-          spotAudioOn = true; musicBusy = true;
-          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'playing', positionMs: Math.round((a.currentTime || 0) * 1000) });
-        };
-        a.onpause = function () {
-          if (spotCurrentSeq !== mySeq) return;
-          spotAudioOn = false;
-        };
-        a.ontimeupdate = function () {
-          if (spotCurrentSeq !== mySeq || a.paused) return;
-          var now = Date.now();
-          if (now - spotLastReportAt >= 2500) {
-            spotLastReportAt = now;
-            window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'timeupdate', positionMs: Math.round((a.currentTime || 0) * 1000) });
-          }
-        };
-        a.onended = function () {
-          if (spotCurrentSeq !== mySeq) return;
-          spotAudioOn = false;
-          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'ended' });
-        };
-        a.onerror = function () {
-          if (spotCurrentSeq !== mySeq) return;
-          spotAudioOn = false;
-          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'error' });
-        };
-        a.load();
-        if (!wantPaused && !document.hidden) {
-          var pr = a.play();
-          if (pr && pr.catch) pr.catch(function () {});
-        }
-      } catch (e) {}
+      loadSpotStream(ev.seq, ev.positionMs, ev.volume, ev.paused);
       return;
     }
     if (ev.type === 'pause') {
@@ -1247,13 +1257,21 @@
       return;
     }
     if (ev.type === 'resume') {
-      if (!document.hidden && a.src) {
-        try { var pr2 = a.play(); if (pr2 && pr2.catch) pr2.catch(function () {}); } catch (e) {}
+      if (!document.hidden) {
+        if (a.src && (!ev.seq || spotCurrentSeq === ev.seq)) {
+          try { var pr2 = a.play(); if (pr2 && pr2.catch) pr2.catch(function () {}); } catch (e) {}
+        } else if (ev.seq) {
+          loadSpotStream(ev.seq, ev.positionMs, ev.volume, false);
+        }
       }
       return;
     }
     if (ev.type === 'seek' && typeof ev.positionMs === 'number') {
-      try { if (a.src) a.currentTime = Math.max(0, ev.positionMs / 1000); } catch (e) {}
+      if (a.src && (!ev.seq || spotCurrentSeq === ev.seq)) {
+        try { a.currentTime = Math.max(0, ev.positionMs / 1000); } catch (e) {}
+      } else if (ev.seq) {
+        loadSpotStream(ev.seq, ev.positionMs, ev.volume, ev.paused);
+      }
       return;
     }
     if (ev.type === 'volume' && typeof ev.volume === 'number') {
@@ -1392,7 +1410,7 @@
     var a = $('spotAudio');
     if (a) {
       try {
-        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = null;
+        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = null;
         a.pause();
         a.removeAttribute('src');
         a.load();

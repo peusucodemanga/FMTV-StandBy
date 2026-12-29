@@ -5,7 +5,7 @@ const path = require('node:path');
 const appDir = path.join(__dirname, 'atualizacao', 'app');
 
 const cfgXml = fs.readFileSync(path.join(appDir, 'config.xml'), 'utf8');
-assert(cfgXml.includes('version="4.0.0"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.0 with FreeMyTVio.Service');
+assert(cfgXml.includes('version="4.0.1"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.1 with FreeMyTVio.Service');
 const cfgJs = fs.readFileSync(path.join(appDir, 'config.js'), 'utf8');
 assert(cfgJs.includes('"city": "Aracaju, SE"') && cfgJs.includes('"latitude": "-10.9472"') && cfgJs.includes('"longitude": "-37.0731"') && cfgJs.includes('"standbyServer": "http://127.0.0.1:8765"'), 'Default city must be Aracaju, SE and server 127.0.0.1:8765');
 

@@ -89,6 +89,7 @@ function SpotifySpeaker(dataDir, opts) {
   this.isPlaying = false;
   this.isPaused = false;
   this.isBuffering = false;
+  this._autoPaused = false;
   this.posMs = 0;
   this.posTs = Date.now();
   this._loadGen = 0;
@@ -627,6 +628,7 @@ SpotifySpeaker.prototype._onDealerRequest = function (req) {
       this.posMs = this.currentPositionMs();
       this.posTs = Date.now();
       this.isPaused = true;
+      this._autoPaused = false;
       this._emitUi({ type: 'pause' });
       this._schedulePush(4);
       finish(true);
@@ -635,8 +637,14 @@ SpotifySpeaker.prototype._onDealerRequest = function (req) {
     if (ep === 'resume') {
       this.posTs = Date.now();
       this.isPaused = false;
+      this._autoPaused = false;
       this.isPlaying = !!this.currentStream;
-      this._emitUi({ type: 'resume' });
+      this._emitUi({
+        type: 'resume',
+        seq: this.currentStream ? this.currentStream.seq : 0,
+        positionMs: this.currentPositionMs(),
+        volume: this.volume / MAX_VOL
+      });
       this._schedulePush(4);
       finish(true);
       return;
@@ -646,7 +654,13 @@ SpotifySpeaker.prototype._onDealerRequest = function (req) {
       if (cmd.relative === 'current') target = this.currentPositionMs() + target;
       this.posMs = Math.max(0, target);
       this.posTs = Date.now();
-      this._emitUi({ type: 'seek', positionMs: this.posMs });
+      this._emitUi({
+        type: 'seek',
+        seq: this.currentStream ? this.currentStream.seq : 0,
+        positionMs: this.posMs,
+        volume: this.volume / MAX_VOL,
+        paused: this.isPaused
+      });
       this._schedulePush(4);
       finish(true);
       return;
@@ -932,11 +946,14 @@ SpotifySpeaker.prototype._loadTrack = function (trackItem, startPosMs, paused) {
             rawMeta: trackItem.metadata || {},
             provider: trackItem.provider || 'context',
             meta: meta,
+            fileId: file.fileId,
+            fileFormat: file.format,
             aesKey: aesKey,
             cdnUrl: cdnUrl,
             oggLen: oggLen,
             playbackId: crypto.randomBytes(16).toString('hex')
           };
+          self._autoPaused = false;
           self.isBuffering = false;
           self.isPlaying = true;
           self.isPaused = !!paused;
@@ -1019,12 +1036,19 @@ SpotifySpeaker.prototype.control = function (action) {
     if (this.isPaused) {
       this.posTs = Date.now();
       this.isPaused = false;
+      this._autoPaused = false;
       this.isPlaying = true;
-      this._emitUi({ type: 'resume' });
+      this._emitUi({
+        type: 'resume',
+        seq: this.currentStream.seq,
+        positionMs: this.currentPositionMs(),
+        volume: this.volume / MAX_VOL
+      });
     } else {
       this.posMs = this.currentPositionMs();
       this.posTs = Date.now();
       this.isPaused = true;
+      this._autoPaused = false;
       this._emitUi({ type: 'pause' });
     }
     this._schedulePush(4);
@@ -1050,6 +1074,37 @@ SpotifySpeaker.prototype.control = function (action) {
   return Promise.resolve(false);
 };
 
+SpotifySpeaker.prototype.onUiDisconnected = function () {
+  // When Free My TV UI closes or stays hidden, pause cleanly in Spotify Cloud so progress doesn't drift silently
+  if (this.enabled && this.currentStream && this.isPlaying && !this.isPaused) {
+    this.posMs = this.currentPositionMs();
+    this.posTs = Date.now();
+    this.isPaused = true;
+    this._autoPaused = true;
+    this._schedulePush(4);
+  }
+};
+
+SpotifySpeaker.prototype.getResumePayload = function () {
+  if (!this.enabled || !this.currentStream) return null;
+  if (this._autoPaused) {
+    this._autoPaused = false;
+    this.isPaused = false;
+    this.isPlaying = true;
+    this.posTs = Date.now();
+    this._schedulePush(4);
+  }
+  return {
+    type: 'load',
+    seq: this.currentStream.seq,
+    url: '/api/spotify/stream/' + this.currentStream.seq + '.ogg',
+    positionMs: this.currentPositionMs(),
+    paused: !!this.isPaused || !this.isPlaying,
+    volume: this.volume / MAX_VOL,
+    state: this.getState()
+  };
+};
+
 SpotifySpeaker.prototype.onPlayerEvent = function (ev) {
   if (!this.enabled || !ev || !this.currentStream) return;
   if (ev.seq && ev.seq !== this.currentStream.seq) return;
@@ -1062,11 +1117,36 @@ SpotifySpeaker.prototype.onPlayerEvent = function (ev) {
     this.isBuffering = false;
     this.isPlaying = true;
     this.isPaused = false;
+    this._autoPaused = false;
     if (typeof ev.positionMs === 'number') this.posMs = ev.positionMs;
     this.posTs = Date.now();
     this._schedulePush(4);
   } else if (ev.type === 'error') {
     this.lastError = 'audio element error';
+    var cs = this.currentStream;
+    // Try refreshing signed CDN URL once before skipping track (handles long pauses!)
+    if (cs && !cs.refreshed && cs.fileId && this.sp) {
+      cs.refreshed = true;
+      var self = this;
+      var resumePos = this.currentPositionMs();
+      this.sp.resolveStorage(cs.fileId, cs.fileFormat).then(function (newUrl) {
+        if (self.currentStream === cs) {
+          cs.cdnUrl = newUrl;
+          self._emitUi({
+            type: 'load',
+            seq: cs.seq,
+            url: '/api/spotify/stream/' + cs.seq + '.ogg',
+            positionMs: resumePos,
+            paused: !!self.isPaused,
+            volume: self.volume / MAX_VOL,
+            state: self.getState()
+          });
+        }
+      }).catch(function () {
+        self.nextTrack(false).catch(function () {});
+      });
+      return;
+    }
     this.nextTrack(false).catch(function () {});
   }
 };

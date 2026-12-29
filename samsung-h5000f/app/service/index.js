@@ -383,6 +383,7 @@ var server = null;
 var speaker = null;
 var bridge = null;
 var sseClients = [];
+var uiGoneTimer = 0;
 var lastPowerAt = 0;
 var pendingUploads = Object.create(null);
 
@@ -918,7 +919,7 @@ function startService() {
     // GET routes
     if (req.method === 'GET') {
       if (p === '/api/health') {
-        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.0', dataDir: dataDir });
+        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.1', dataDir: dataDir });
       }
       if (p === '/api/manifest') {
         return sendJson(req, res, 200, buildManifest());
@@ -930,16 +931,29 @@ function startService() {
         return sendJson(req, res, 200, bridge.getStatus());
       }
       if (p === '/api/spotify/events') {
+        clearTimeout(uiGoneTimer);
+        uiGoneTimer = 0;
         res.writeHead(200, Object.assign({
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-store',
           'Connection': 'keep-alive'
         }, corsHeaders(req)));
+        var resumeEv = speaker.getResumePayload();
         res.write('data: ' + JSON.stringify({ type: 'hello', state: speaker.getState(), bridge: bridge.getStatus() }) + '\n\n');
+        if (resumeEv) {
+          res.write('data: ' + JSON.stringify(resumeEv) + '\n\n');
+        }
         sseClients.push(res);
         req.on('close', function () {
           var idx = sseClients.indexOf(res);
           if (idx >= 0) sseClients.splice(idx, 1);
+          if (sseClients.length === 0) {
+            clearTimeout(uiGoneTimer);
+            uiGoneTimer = setTimeout(function () {
+              uiGoneTimer = 0;
+              if (sseClients.length === 0 && speaker) speaker.onUiDisconnected();
+            }, 2200);
+          }
         });
         return;
       }
