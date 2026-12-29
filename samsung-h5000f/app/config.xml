@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://freemytv.io/tizen" version="3.3.7" viewmodes="maximized">
-    <tizen:application id="FreeMyTVio.FreeMyTV" package="FreeMyTVio" required_version="2.3"/>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://freemytv.io/tizen" version="4.0.0" viewmodes="maximized">
+    <tizen:application id="FreeMyTVio.FreeMyTV" package="FreeMyTVio" required_version="3.0"/>
     <name>Free My TV</name>
     <author href="https://freemytv.io">Free My TV</author>
     <description>A fast, ad-free home screen.</description>
     <content src="index.html"/>
     <icon src="icon.png"/>
     <feature name="http://tizen.org/feature/screen.size.all"/>
+    <feature name="http://tizen.org/feature/web.service"/>
     <access origin="*" subdomains="true"/>
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
     <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
     <tizen:privilege name="http://tizen.org/privilege/application.info"/>
+    <tizen:privilege name="http://tizen.org/privilege/unlimitedstorage"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.window"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.channel"/>
@@ -19,6 +21,11 @@
         <tizen:src name="index.html" reload="disable"/>
         <tizen:operation name="http://tizen.org/appcontrol/operation/default"/>
     </tizen:app-control>
+    <tizen:service id="FreeMyTVio.Service">
+        <tizen:content src="service/index.js"/>
+        <tizen:name>FreeMyTVService</tizen:name>
+        <tizen:description>Free My TV On-TV Service</tizen:description>
+    </tizen:service>
     <tizen:profile name="tv-samsung"/>
     <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="enable" encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>

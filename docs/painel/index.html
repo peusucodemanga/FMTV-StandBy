@@ -1,0 +1,1367 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; img-src 'self' data: blob: https://i.scdn.co; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none';">
+<title>Free My TV · Painel Seguro (100% na TV)</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --card: #131c2e;
+    --card2: #19253c;
+    --line: rgba(180,208,255,.14);
+    --text: #f3f7ff;
+    --muted: #98aac6;
+    --accent: #4aa3ff;
+    --ok: #3fd69b;
+    --gold: #ffc857;
+    --danger: #ff5c6c;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: radial-gradient(circle at top, #17243d 0%, var(--bg) 55%);
+    color: var(--text); min-height: 100vh; padding: 18px 16px 76px;
+  }
+  .wrap { max-width: 660px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+  .sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .pill { font-size: 12px; font-weight: 650; padding: 6px 12px; border-radius: 999px; background: rgba(63,214,155,.16); color: var(--ok); border: 1px solid rgba(63,214,155,.32); white-space: nowrap; }
+  .pill.warn { background: rgba(255,200,87,.16); color: var(--gold); border-color: rgba(255,200,87,.34); }
+  .pill.err { background: rgba(255,92,108,.16); color: #ff8a96; border-color: rgba(255,92,108,.34); }
+  .sec-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; border-radius: 14px; margin-bottom: 14px;
+    background: rgba(63,214,155,.10); border: 1px solid rgba(63,214,155,.28); font-size: 12.5px; color: #ccf7e4;
+  }
+  .sec-bar.offline { background: rgba(255,92,108,.10); border-color: rgba(255,92,108,.28); color: #ffd0d6; }
+  .locked-card {
+    max-width: 480px; margin: 48px auto; text-align: center;
+    background: rgba(19,28,46,.94); border: 1px solid var(--line); border-radius: 22px; padding: 28px 22px;
+  }
+  .locked-card h2 { margin: 0 0 10px; font-size: 20px; }
+  .locked-card p { margin: 8px 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+  .card {
+    background: rgba(19,28,46,.9); border: 1px solid var(--line); border-radius: 20px;
+    padding: 16px; margin-bottom: 14px; backdrop-filter: blur(10px);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 650; color: #dbe7ff; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .upload-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; padding: 22px 16px; border-radius: 16px;
+    border: 2px dashed rgba(74,163,255,.45); background: rgba(74,163,255,.08);
+    color: var(--text); font-size: 16px; font-weight: 650; cursor: pointer; text-align: center;
+  }
+  .upload-btn small { font-size: 12.5px; font-weight: 450; color: var(--muted); line-height: 1.4; }
+  .upload-btn:active { transform: scale(.985); }
+  input[type=file] { display: none; }
+  .prog { height: 6px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 10px; display: none; }
+  .prog > div { height: 100%; width: 0%; background: linear-gradient(90deg, #4aa3ff, #3fd69b); transition: width .12s; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  button.btn {
+    border: 0; border-radius: 14px; padding: 13px 14px; font-size: 14px; font-weight: 650;
+    cursor: pointer; color: #fff; background: var(--card2); border: 1px solid var(--line);
+  }
+  button.btn:disabled { opacity: .5; cursor: not-allowed; }
+  button.btn.ok { background: linear-gradient(135deg, #25b880, #168c63); border-color: transparent; }
+  button.btn.danger { background: rgba(255,92,108,.15); color: #ff8a96; border-color: rgba(255,92,108,.3); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 10px; }
+  .photo {
+    position: relative; background: #0c1322; border-radius: 14px; overflow: hidden;
+    border: 1px solid var(--line);
+  }
+  .photo.pinned { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+  .photo .thumb-box {
+    width: 100%; aspect-ratio: 16/9; background: linear-gradient(135deg, #132138, #0c1524);
+    display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; overflow: hidden;
+  }
+  .photo img, .photo video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge {
+    position: absolute; top: 7px; left: 7px; font-size: 10.5px; font-weight: 700;
+    padding: 3px 7px; border-radius: 999px; background: rgba(8,14,26,.82); color: #fff;
+    border: 1px solid rgba(255,255,255,.22); letter-spacing: .04em;
+  }
+  .badge.video { background: rgba(45,140,255,.88); border-color: transparent; }
+  .badge.gif { background: rgba(164,86,255,.88); border-color: transparent; }
+  .badge.wp { top: 7px; left: auto; right: 7px; background: rgba(255,200,87,.95); color: #161207; border-color: transparent; }
+  .badge.res { top: auto; bottom: 44px; left: 7px; }
+  .photo .bar { display: flex; align-items: center; justify-content: space-between; padding: 7px 8px; gap: 4px; }
+  .photo .name { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .mini {
+    border: 0; background: rgba(255,255,255,.09); color: #fff; border-radius: 8px;
+    width: 28px; height: 28px; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .mini.pin.on { background: var(--gold); color: #141006; }
+  .mini.del { background: rgba(255,92,108,.18); color: #ff8a96; }
+  .empty { text-align: center; padding: 24px 12px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.07); }
+  .row:first-of-type { border-top: 0; padding-top: 2px; }
+  .row label { font-size: 14px; color: #dbe7ff; }
+  select {
+    background: var(--card2); color: #fff; border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; font-size: 13.5px; font-weight: 550; max-width: 58%;
+  }
+  .swatches { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; justify-content: flex-end; max-width: 66%; }
+  .sw {
+    width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(255,255,255,.28);
+    cursor: pointer; padding: 0; transition: transform .12s, border-color .12s;
+  }
+  .sw.on { transform: scale(1.18); border-color: #fff; box-shadow: 0 0 0 2px #4aa3ff; }
+  input[type=color] {
+    width: 30px; height: 28px; padding: 0; border: 1px solid rgba(255,255,255,.35);
+    border-radius: 8px; background: transparent; cursor: pointer;
+  }
+  .preview {
+    position: relative; height: 176px; border-radius: 16px; overflow: hidden; margin-bottom: 12px;
+    background: linear-gradient(135deg, #21406f, #112036 52%, #3a2359);
+    border: 1px solid var(--line);
+  }
+  .wp-preview {
+    position: relative; height: 158px; border-radius: 16px; overflow: hidden; margin-bottom: 12px;
+    background: linear-gradient(135deg, #1b2f52, #0d1629); border: 1px solid var(--line);
+  }
+  .wp-preview img, .wp-preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .wp-preview .wp-veil { position: absolute; inset: 0; }
+  .wp-preview .wp-ui { position: absolute; inset: 0; padding: 12px 14px; }
+  .wp-preview .wp-clk {
+    position: absolute; display: inline-flex; flex-direction: column; line-height: 1;
+    padding: 6px 10px; border-radius: 12px; transition: all .18s;
+  }
+  .wp-preview .wp-clk .t { font-size: 28px; font-weight: 300; paint-order: stroke fill; text-indent: -.04em; }
+  .wp-preview .wp-clk .d { font-size: 10px; margin-top: 4px; }
+  .wp-preview .wp-shelf { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 7px; background: rgba(255,255,255,.18); padding: 6px 10px; border-radius: 12px; }
+  .wp-preview .wp-tile { width: 28px; height: 16px; border-radius: 4px; background: rgba(255,255,255,.78); }
+  .pv-clock {
+    position: absolute; padding: 10px 16px; border-radius: 16px; line-height: 1; transition: all .18s;
+    display: inline-flex; flex-direction: column;
+  }
+  .pv-clock .t { font-size: 38px; font-weight: 300; paint-order: stroke fill; text-indent: -.04em; }
+  .pv-clock .d { font-size: 13px; margin-top: 6px; opacity: .95; }
+  .status {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%) translateY(80px);
+    background: #10192b; color: #fff; border: 1px solid rgba(74,163,255,.4);
+    padding: 11px 18px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0,0,0,.5); transition: transform .22s ease; z-index: 20; max-width: 92vw; text-align: center;
+  }
+  .status.show { transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div id="lockedView" class="locked-card" style="display:none">
+  <h2>🔒 Acesso exclusivo pelo QR Code da TV</h2>
+  <p>Este painel funciona <strong>100% criptografado ponta-a-ponta (AES-256-GCM)</strong> sem precisar de PC.</p>
+  <p>Na sua TV Samsung, abra <strong>Configurações → Fotos, Vídeos e Wallpaper (QR)</strong> e escaneie o QR Code temporário na tela.</p>
+  <p style="font-size:12px;opacity:.75;margin-top:14px">Sem a chave temporária do QR Code, ninguém consegue visualizar ou alterar nada na TV.</p>
+</div>
+
+<div class="wrap" id="appView" style="display:none">
+  <header>
+    <div>
+      <h1>Free My TV · 100% na TV</h1>
+      <div class="sub">Wallpaper, Standby, Relógio &amp; Caixinha Spotify (sem PC)</div>
+    </div>
+    <div class="pill" id="countPill">0 itens</div>
+  </header>
+
+  <div class="sec-bar" id="secBar">
+    <span id="secText">🔒 Conectando à TV com criptografia AES-256…</span>
+    <span id="secBadge" style="font-weight:700">E2EE</span>
+  </div>
+
+  <div class="card">
+    <label class="upload-btn" for="fileInput">
+      <span>＋ Enviar Fotos, GIFs ou Vídeos (MP4)</span>
+      <small>100% qualidade original (salvo direto na memória interna da TV) · Criptografado ponta-a-ponta · Toque em ★ para fixar como Wallpaper</small>
+    </label>
+    <input id="fileInput" type="file" accept="image/*,image/gif,video/mp4,video/webm" multiple>
+    <div class="prog" id="upProg"><div id="upBar"></div></div>
+    <div class="actions">
+      <button class="btn ok" id="testBtn" type="button">▶ Ativar Standby na TV</button>
+      <button class="btn" id="refreshBtn" type="button">↻ Atualizar galeria</button>
+      <button class="btn" id="tvOffBtn" type="button" style="border-color:#d05253;color:#ffaca8;min-height:48px;grid-column:1/-1">⏻ Desligar TV</button>
+    </div>
+    <p id="tvOffMessage" role="status" aria-live="polite" style="font-size:14px;line-height:1.5;margin:8px 0 0" hidden></p>
+  </div>
+
+  <div class="card">
+    <h2><span>Galeria salva na TV (Standby &amp; Wallpaper)</span><button class="btn danger" id="clearBtn" type="button" style="padding:6px 10px;font-size:12px;display:none">Apagar tudo</button></h2>
+    <div id="gallery"></div>
+  </div>
+
+  <div class="card">
+    <h2>Personalizar Wallpaper da Área de Trabalho</h2>
+    <div class="wp-preview" id="wpPreview">
+      <div id="wpMedia"></div>
+      <div class="wp-veil" id="wpVeil"></div>
+      <div class="wp-ui">
+        <div class="wp-clk" id="wpClk"><div class="t" id="wpClkTime">18:30</div><div class="d" id="wpClkDate">Domingo, 27 de dezembro</div></div>
+        <div class="wp-shelf"><div class="wp-tile"></div><div class="wp-tile"></div><div class="wp-tile"></div><div class="wp-tile"></div></div>
+      </div>
+    </div>
+    <div class="row">
+      <label for="selHomeMode">Tela inicial da TV</label>
+      <select id="selHomeMode">
+        <option value="standby">Wallpaper (Imagens do Standby)</option>
+        <option value="picks">Recomendações de filmes e séries</option>
+        <option value="both">Filmes e séries + Wallpaper</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selWpPin">Mídia do Wallpaper</label>
+      <select id="selWpPin"><option value="">Passar todas (Slideshow)</option></select>
+    </div>
+    <div class="row">
+      <label for="selWpFit">Ajuste do Wallpaper</label>
+      <select id="selWpFit">
+        <option value="cover">Preencher tela toda</option>
+        <option value="contain">Inteira + fundo borrado</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selWpVeil">Escurecer / Clarear (Tema)</label>
+      <select id="selWpVeil">
+        <option value="0">0% (Sem filtro)</option>
+        <option value="20">20% (Leve)</option>
+        <option value="40">40% (Médio — recomendado)</option>
+        <option value="60">60% (Forte)</option>
+        <option value="75">75% (Bem discreto)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selWpBlur">Desfoque (Blur) do Wallpaper</label>
+      <select id="selWpBlur">
+        <option value="0">Nítido (0 px)</option>
+        <option value="4">Suave (4 px)</option>
+        <option value="10">Médio (10 px)</option>
+        <option value="20">Forte (20 px)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selWpInterval">Trocar Wallpaper a cada</label>
+      <select id="selWpInterval">
+        <option value="15">15 segundos</option>
+        <option value="30">30 segundos</option>
+        <option value="60">1 minuto</option>
+        <option value="300">5 minutos</option>
+        <option value="900">15 minutos</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Relógio da Área de Trabalho (Home)</span><button class="btn" id="copyStandbyClkBtn" type="button" style="padding:6px 10px;font-size:12px">Copiar do Standby</button></h2>
+    <div class="row">
+      <label for="selHcFollow">Usar mesmo estilo do Standby</label>
+      <select id="selHcFollow"><option value="false">Não (personalizar separado)</option><option value="true">Sim (igual ao Standby)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcShow">Mostrar relógio na Home</label>
+      <select id="selHcShow"><option value="true">Sim</option><option value="false">Não (ocultar)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcPos">Posição na área de trabalho</label>
+      <select id="selHcPos">
+        <option value="cl">Centro esquerda</option><option value="center">Centro da tela</option><option value="cr">Centro direita</option>
+        <option value="ml">Acima do centro (esquerda)</option><option value="mr">Acima do centro (direita)</option>
+        <option value="tl">Superior esquerda</option><option value="tc">Superior centro</option>
+        <option value="bl">Acima da barra (esquerda)</option><option value="br">Acima da barra (direita)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selHcStyle">Fundo / Estilo</label>
+      <select id="selHcStyle">
+        <option value="none">Sem fundo (só letra)</option><option value="glass">Vidro translúcido</option><option value="dark">Fundo escuro sólido</option>
+        <option value="outline">Moldura fina transparente</option><option value="pill">Pílula minimalista</option><option value="neon">Cartão com borda neon</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selHcFont">Fonte</label>
+      <select id="selHcFont">
+        <option value="modern">Moderna (Inter)</option><option value="thin">Ultra fina (Elegante)</option><option value="serif">Clássica (Serif)</option>
+        <option value="mono">Digital (Mono)</option><option value="bold">Impacto (Condensada)</option><option value="round">Arredondada (Suave)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selHcBold">Fonte em negrito (Bold)</label>
+      <select id="selHcBold"><option value="false">Não (Normal)</option><option value="true">Sim (Bold)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcSize">Tamanho do horário</label>
+      <select id="selHcSize">
+        <option value="xxs">Mínimo</option><option value="xs">Muito pequeno</option><option value="small">Pequeno</option><option value="medium">Médio</option>
+        <option value="ml">Médio-grande</option><option value="large">Grande</option><option value="xlarge">Gigante</option><option value="xxl">Mega</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Cor da letra (<button type="button" id="hcAutoColBtn" style="background:none;border:0;color:#4aa3ff;font-weight:650;cursor:pointer;padding:0">Auto</button>)</label>
+      <div class="swatches" id="hcTextSwatches"><input type="color" id="pickHcTextColor" value="#FFFFFF"></div>
+    </div>
+    <div class="row">
+      <label for="selHcStroke">Contorno na letra</label>
+      <select id="selHcStroke"><option value="0">Sem contorno</option><option value="1">Fino (1 px)</option><option value="2">Médio (2 px)</option><option value="4">Grosso (4 px)</option><option value="6">Extra grosso (6 px)</option></select>
+    </div>
+    <div class="row">
+      <label>Cor do contorno</label>
+      <div class="swatches" id="hcStrokeSwatches"><input type="color" id="pickHcStrokeColor" value="#000000"></div>
+    </div>
+    <div class="row">
+      <label for="selHcShadow">Sombra / Brilho</label>
+      <select id="selHcShadow"><option value="none">Nenhuma</option><option value="soft">Sombra suave</option><option value="strong">Sombra forte</option><option value="glow">Brilho neon (Glow)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcOpacity">Transparência</label>
+      <select id="selHcOpacity"><option value="100">100% (sólido)</option><option value="85">85%</option><option value="70">70%</option><option value="50">50% (discreto)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcSeconds">Mostrar segundos</label>
+      <select id="selHcSeconds"><option value="false">Não (HH:MM)</option><option value="true">Sim (HH:MM:SS)</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcDate">Mostrar data</label>
+      <select id="selHcDate"><option value="true">Sim</option><option value="false">Não</option></select>
+    </div>
+    <div class="row">
+      <label for="selHcDateSize">Tamanho da data</label>
+      <select id="selHcDateSize">
+        <option value="xxs">Mínima</option><option value="xs">Muito pequena</option><option value="small">Pequena</option><option value="medium">Média</option>
+        <option value="ml">Média-grande</option><option value="large">Grande</option><option value="xlarge">Extra grande</option><option value="xxl">Mega</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selHcDateWeight">Espessura da data</label>
+      <select id="selHcDateWeight"><option value="300">Fina</option><option value="500">Normal</option><option value="600">Média</option><option value="700">Grossa (Negrito)</option><option value="800">Extra grossa</option></select>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Personalizar Relógio do Standby</h2>
+    <div class="preview" id="clockPreview">
+      <div class="pv-clock" id="pvClock">
+        <div class="t" id="pvTime">18:30</div>
+        <div class="d" id="pvDate">Domingo, 27 de dezembro</div>
+      </div>
+    </div>
+    <div class="row">
+      <label for="selClock">Mostrar relógio</label>
+      <select id="selClock"><option value="true">Sim</option><option value="false">Não (ocultar)</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockStyle">Fundo / Estilo</label>
+      <select id="selClockStyle">
+        <option value="glass">Vidro translúcido</option><option value="dark">Fundo escuro sólido</option><option value="none">Sem fundo (só letra)</option>
+        <option value="outline">Moldura fina transparente</option><option value="pill">Pílula minimalista</option><option value="neon">Cartão com borda neon</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selClockFont">Fonte</label>
+      <select id="selClockFont">
+        <option value="modern">Moderna (Inter)</option><option value="thin">Ultra fina (Elegante)</option><option value="serif">Clássica (Serif)</option>
+        <option value="mono">Digital (Mono)</option><option value="bold">Impacto (Condensada)</option><option value="round">Arredondada (Suave)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selClockBold">Fonte em negrito (Bold)</label>
+      <select id="selClockBold"><option value="false">Não (Normal)</option><option value="true">Sim (Bold)</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockSize">Tamanho do horário</label>
+      <select id="selClockSize">
+        <option value="xxs">Mínimo</option><option value="xs">Muito pequeno</option><option value="small">Pequeno</option><option value="medium">Médio</option>
+        <option value="ml">Médio-grande</option><option value="large">Grande</option><option value="xlarge">Gigante</option><option value="xxl">Mega</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selClockPos">Posição na tela</label>
+      <select id="selClockPos">
+        <option value="bl">Inferior esquerdo</option><option value="br">Inferior direito</option>
+        <option value="cl">Centro esquerdo</option><option value="center">Centro</option><option value="cr">Centro direito</option>
+        <option value="tl">Superior esquerdo</option><option value="tr">Superior direito</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Cor da letra</label>
+      <div class="swatches" id="textSwatches"><input type="color" id="pickTextColor" value="#FFFFFF"></div>
+    </div>
+    <div class="row">
+      <label for="selClockStroke">Contorno na letra</label>
+      <select id="selClockStroke"><option value="0">Sem contorno</option><option value="1">Fino (1 px)</option><option value="2">Médio (2 px)</option><option value="4">Grosso (4 px)</option><option value="6">Extra grosso (6 px)</option></select>
+    </div>
+    <div class="row">
+      <label>Cor do contorno</label>
+      <div class="swatches" id="strokeSwatches"><input type="color" id="pickStrokeColor" value="#000000"></div>
+    </div>
+    <div class="row">
+      <label for="selClockShadow">Sombra / Brilho</label>
+      <select id="selClockShadow"><option value="none">Nenhuma</option><option value="soft">Sombra suave</option><option value="strong">Sombra forte</option><option value="glow">Brilho neon (Glow)</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockOpacity">Transparência</label>
+      <select id="selClockOpacity"><option value="100">100% (sólido)</option><option value="85">85%</option><option value="70">70%</option><option value="50">50% (discreto)</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockSeconds">Mostrar segundos</label>
+      <select id="selClockSeconds"><option value="false">Não (HH:MM)</option><option value="true">Sim (HH:MM:SS)</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockDate">Mostrar data</label>
+      <select id="selClockDate"><option value="true">Sim</option><option value="false">Não</option></select>
+    </div>
+    <div class="row">
+      <label for="selClockDateSize">Tamanho da data</label>
+      <select id="selClockDateSize">
+        <option value="xxs">Mínima</option><option value="xs">Muito pequena</option><option value="small">Pequena</option><option value="medium">Média</option>
+        <option value="ml">Média-grande</option><option value="large">Grande</option><option value="xlarge">Extra grande</option><option value="xxl">Mega</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="selClockDateWeight">Espessura da data</label>
+      <select id="selClockDateWeight"><option value="300">Fina</option><option value="500">Normal</option><option value="600">Média</option><option value="700">Grossa (Negrito)</option><option value="800">Extra grossa</option></select>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Standby, Vídeo/GIF e Economia de Energia</h2>
+    <div class="row">
+      <label for="selMode">Conteúdo do Standby</label>
+      <select id="selMode"><option value="custom">Minhas fotos / vídeos / GIFs</option><option value="picks">Filmes e séries</option><option value="clock">Apenas relógio</option></select>
+    </div>
+    <div class="row">
+      <label for="selFit">Ajuste no Standby</label>
+      <select id="selFit"><option value="contain">Inteira + fundo borrado (máx. nitidez)</option><option value="cover">Preencher tela toda (recorta bordas)</option></select>
+    </div>
+    <div class="row">
+      <label for="selIdle">Entrar em Standby após</label>
+      <select id="selIdle"><option value="1">1 minuto</option><option value="2">2 minutos</option><option value="3">3 minutos</option><option value="5">5 minutos</option><option value="10">10 minutos</option><option value="0">Desligado</option></select>
+    </div>
+    <div class="row">
+      <label for="selInterval">Trocar de foto no Standby a cada</label>
+      <select id="selInterval"><option value="8">8 segundos</option><option value="15">15 segundos</option><option value="30">30 segundos</option><option value="60">1 minuto</option></select>
+    </div>
+    <div class="row">
+      <label for="selMediaDur">Duração de Vídeo / GIF</label>
+      <select id="selMediaDur"><option value="30">30 segundos</option><option value="60">1 minuto</option><option value="180">3 minutos</option><option value="300">5 minutos</option><option value="0">Contínuo (sem trocar)</option></select>
+    </div>
+    <div class="row">
+      <label for="selEco">Economia de energia após</label>
+      <select id="selEco"><option value="5">5 minutos sem uso</option><option value="10">10 minutos sem uso</option><option value="15">15 minutos sem uso</option><option value="30">30 minutos sem uso</option><option value="0">Desligado</option></select>
+    </div>
+    <div class="row">
+      <label for="selPowerOff">Desligar TV automaticamente após</label>
+      <select id="selPowerOff"><option value="15">15 minutos sem uso</option><option value="20">20 minutos sem uso (padrão)</option><option value="30">30 minutos sem uso</option><option value="60">1 hora sem uso</option><option value="120">2 horas sem uso</option><option value="0">Desligado</option></select>
+    </div>
+    <div class="row">
+      <label for="selSaverBright">Brilho no Standby (← → no controle)</label>
+      <select id="selSaverBright">
+        <option value="100">Papel de parede 100% (Normal)</option><option value="90">90%</option><option value="80">80%</option><option value="70">70%</option><option value="60">60%</option><option value="50">50%</option><option value="40">40%</option><option value="30">30%</option><option value="20">20%</option>
+        <option value="10">Papel de parede 10% (Relógio 100%)</option><option value="0">Fundo 10% · Relógio 90%</option><option value="-10">Fundo 10% · Relógio 80%</option><option value="-20">Fundo 10% · Relógio 70%</option><option value="-30">Fundo 10% · Relógio 60%</option><option value="-40">Fundo 10% · Relógio 50%</option><option value="-50">Fundo 10% · Relógio 40%</option><option value="-60">Fundo 10% · Relógio 30%</option><option value="-70">Fundo 10% · Relógio 20%</option><option value="-80">Fundo 10% · Relógio 10% (Mínimo)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Controle remoto e auto-desligar</label>
+      <button class="btn" id="pairTvBtn" type="button" style="padding:8px 12px;font-size:13px">Parear TV (1×)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Spotify · Caixinha 100% na TV (Botão 0)</span><span class="pill" id="spotPill" style="font-size:11px">Verificando…</span></h2>
+    <div style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:rgba(29,185,84,.08);border:1px solid rgba(29,185,84,.28);margin-bottom:12px">
+      <img id="spotCover" src="" alt="" style="width:58px;height:58px;border-radius:10px;object-fit:cover;background:#162338;display:none">
+      <div id="spotIconFallback" style="width:58px;height:58px;border-radius:10px;background:#1DB954;color:#08160d;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;flex:0 0 58px">♪</div>
+      <div style="flex:1;min-width:0">
+        <div id="spotTitle" style="font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Aguardando…</div>
+        <div id="spotProgressTxt" style="font-size:12px;color:var(--muted);margin-top:3px">Roda direto dentro da TV Samsung — zero PC envolvido</div>
+      </div>
+    </div>
+    <div class="actions" style="margin-bottom:10px">
+      <button class="btn ok" id="spotPowerBtn" type="button" style="grid-column:1/-1">🔊 Ligar caixinha</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-bottom:12px">
+      <button class="btn" id="spotPrevBtn" type="button" style="flex:1;padding:10px 6px">⏮</button>
+      <button class="btn" id="spotBack10Btn" type="button" style="flex:1;padding:10px 6px">-10s</button>
+      <button class="btn ok" id="spotPlayBtn" type="button" style="flex:1.2;padding:10px 6px">▶</button>
+      <button class="btn" id="spotFwd10Btn" type="button" style="flex:1;padding:10px 6px">+10s</button>
+      <button class="btn" id="spotNextBtn" type="button" style="flex:1;padding:10px 6px">⏭</button>
+    </div>
+    <div class="row">
+      <label for="inpSpotName">Nome da caixa no Spotify</label>
+      <div style="display:flex;gap:6px;width:58%">
+        <input id="inpSpotName" type="text" value="TV Peu" maxlength="32" style="flex:1;min-width:0;background:var(--card2);color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px">
+        <button class="btn" id="saveSpotNameBtn" type="button" style="padding:7px 10px;font-size:12px">Salvar</button>
+      </div>
+    </div>
+    <div id="spotPairBox" style="display:none;margin-top:10px;padding:12px;border-radius:12px;background:rgba(74,163,255,.12);border:1px solid rgba(74,163,255,.35)">
+      <div style="font-size:13px;margin-bottom:6px">Acesse <a id="spotPairLink" href="https://spotify.com/pair" target="_blank" rel="noopener noreferrer" style="color:#9FD8FF;font-weight:700">spotify.com/pair</a> e digite o código:</div>
+      <div id="spotPairCode" style="font-size:24px;font-weight:800;letter-spacing:.14em;color:#fff">----</div>
+    </div>
+    <div class="actions" style="margin-top:10px">
+      <button class="btn ok" id="spotPairBtn" type="button">🔗 Vincular conta (spotify.com/pair)</button>
+      <button class="btn danger" id="spotLogoutBtn" type="button">Desconectar conta</button>
+    </div>
+    <div class="sub" style="margin-top:8px">Funciona <strong>100% dentro da TV</strong> como uma caixa de som dedicada do Spotify Connect: seu PC pode ficar desligado e o app nativo do Spotify nunca abre.</div>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const BROKERS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
+  ];
+  const TEXT_COLORS = ['#FFFFFF','#111318','#FFE08A','#9FD8FF','#7CF5C8','#FF85C8','#C6A4FF','#FF6B6B','#FFA95E','#52F2FF'];
+  const STROKE_COLORS = ['#000000','#FFFFFF','#2B95FF','#FF3B9A','#F5B942','#9B5CFF','#28E69A','#E63946'];
+
+  function parseHash() {
+    const h = (location.hash || '').replace(/^#/, '');
+    const p = new URLSearchParams(h);
+    const room = (p.get('r') || '').trim();
+    const key = (p.get('k') || '').trim();
+    const b = parseInt(p.get('b') || '0', 10) || 0;
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(room) || !/^[A-Za-z0-9_-]{40,50}$/.test(key)) return null;
+    return { room, key, brokerIdx: b >= 0 && b < BROKERS.length ? b : 0 };
+  }
+
+  function b64uToBytes(str) {
+    let s = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64(bytes) {
+    let bin = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  // Minimal MQTT 3.1.1 wire codec for Browser WebSocket
+  function encRemLen(n) {
+    const out = [];
+    do {
+      let b = n % 128;
+      n = Math.floor(n / 128);
+      if (n > 0) b |= 128;
+      out.push(b);
+    } while (n > 0);
+    return new Uint8Array(out);
+  }
+  function cat(...arrs) {
+    let len = 0;
+    for (const a of arrs) len += a.length;
+    const out = new Uint8Array(len);
+    let off = 0;
+    for (const a of arrs) { out.set(a, off); off += a.length; }
+    return out;
+  }
+  const te = new TextEncoder();
+  const td = new TextDecoder();
+  function mqttStr(s) {
+    const b = te.encode(String(s));
+    return cat(new Uint8Array([(b.length >> 8) & 255, b.length & 255]), b);
+  }
+  function pktConnect(cid) {
+    const body = cat(mqttStr('MQTT'), new Uint8Array([4, 2, 0, 30]), mqttStr(cid));
+    return cat(new Uint8Array([0x10]), encRemLen(body.length), body);
+  }
+  function pktSubscribe(id, topic) {
+    const body = cat(new Uint8Array([(id >> 8) & 255, id & 255]), mqttStr(topic), new Uint8Array([0]));
+    return cat(new Uint8Array([0x82]), encRemLen(body.length), body);
+  }
+  function pktPublish(topic, payload) {
+    const body = cat(mqttStr(topic), payload);
+    return cat(new Uint8Array([0x30]), encRemLen(body.length), body);
+  }
+
+  const session = parseHash();
+  if (!session || !window.crypto || !window.crypto.subtle) {
+    $('lockedView').style.display = 'block';
+    return;
+  }
+  $('appView').style.display = 'block';
+
+  let cryptoKey = null;
+  let ws = null;
+  let mqttBuf = new Uint8Array(0);
+  let pingTimer = 0;
+  let connected = false;
+  let seqOut = 1;
+  let seenSeq = 0;
+  const cid = 'p' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  const pending = new Map();
+  let manifest = { photos: [], settings: {} };
+  const previewCache = new Map();
+  let toastTimer = 0;
+  let lastSpeakerOn = false;
+  let hcColorIsAuto = true;
+
+  function notify(msg) {
+    const s = $('status');
+    s.textContent = msg;
+    s.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => s.classList.remove('show'), 3500);
+  }
+
+  function setSecStatus(ok, text) {
+    const bar = $('secBar');
+    bar.classList.toggle('offline', !ok);
+    $('secText').textContent = text;
+  }
+
+  async function encryptPacket(obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const aad = te.encode(session.room + ':c2t');
+    const plain = te.encode(JSON.stringify(obj));
+    const ctAndTag = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, cryptoKey, plain));
+    const ct = ctAndTag.subarray(0, ctAndTag.length - 16);
+    const tag = ctAndTag.subarray(ctAndTag.length - 16);
+    return cat(new Uint8Array([1]), iv, tag, ct);
+  }
+
+  async function decryptPacket(raw) {
+    if (!raw || raw.length < 31 || raw[0] !== 1) return null;
+    try {
+      const iv = raw.subarray(1, 13);
+      const tag = raw.subarray(13, 29);
+      const ct = raw.subarray(29);
+      const ctAndTag = cat(ct, tag);
+      const aad = te.encode(session.room + ':t2c');
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, cryptoKey, ctAndTag);
+      return JSON.parse(td.decode(plain));
+    } catch (_) { return null; }
+  }
+
+  async function handleIncomingMqtt(topic, payload) {
+    if (topic !== 'fmtv/s/' + session.room + '/t2c') return;
+    const msg = await decryptPacket(payload);
+    if (!msg || typeof msg !== 'object') return;
+    if (typeof msg.seq === 'number') {
+      if (msg.seq <= seenSeq) return;
+      seenSeq = msg.seq;
+    }
+    if (msg.ev === 'spotify_state' && msg.data) {
+      applySpotifyState(msg.data);
+      return;
+    }
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(p.t);
+      if (msg.ok) p.resolve(msg.data);
+      else p.reject(new Error(msg.error || 'Erro na TV'));
+    }
+  }
+
+  function parseMqtt() {
+    let b = mqttBuf;
+    while (b.length >= 2) {
+      const ptype = b[0] >>> 4;
+      const flags = b[0] & 0x0f;
+      let mult = 1, rem = 0, pos = 1, done = false;
+      while (pos < b.length && pos <= 4) {
+        const enc = b[pos++];
+        rem += (enc & 0x7f) * mult;
+        if ((enc & 0x80) === 0) { done = true; break; }
+        mult *= 128;
+      }
+      if (!done || b.length < pos + rem) break;
+      const body = b.subarray(pos, pos + rem);
+      b = b.subarray(pos + rem);
+      if (ptype === 2 && body.length >= 2 && body[1] === 0) {
+        connected = true;
+        ws.send(pktSubscribe(1, 'fmtv/s/' + session.room + '/t2c'));
+        setSecStatus(true, '🔒 Conectado com criptografia AES-256-GCM · Verificando TV…');
+        onConnected();
+      } else if (ptype === 3 && body.length >= 2) {
+        const tLen = (body[0] << 8) | body[1];
+        const qos = (flags >>> 1) & 3;
+        const pStart = 2 + tLen + (qos > 0 ? 2 : 0);
+        if (pStart <= body.length) {
+          const topic = td.decode(body.subarray(2, 2 + tLen));
+          const msg = body.slice(pStart);
+          handleIncomingMqtt(topic, msg);
+        }
+      }
+    }
+    mqttBuf = b;
+  }
+
+  function connectWs() {
+    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    connected = false;
+    mqttBuf = new Uint8Array(0);
+    clearInterval(pingTimer);
+    ws = new WebSocket(BROKERS[session.brokerIdx], 'mqtt');
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      ws.send(pktConnect('fmtv-ph-' + cid));
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0x00]));
+      }, 20000);
+    };
+    ws.onmessage = ev => {
+      const chunk = new Uint8Array(ev.data);
+      mqttBuf = mqttBuf.length ? cat(mqttBuf, chunk) : chunk;
+      parseMqtt();
+    };
+    ws.onclose = ws.onerror = () => {
+      connected = false;
+      clearInterval(pingTimer);
+      setSecStatus(false, '○ Conexão interrompida — reconectando…');
+      setTimeout(connectWs, 3000);
+    };
+  }
+
+  function rpc(op, data, timeoutMs) {
+    return new Promise(async (resolve, reject) => {
+      if (!connected || !ws || ws.readyState !== 1) {
+        return reject(new Error('Sem conexão com a TV'));
+      }
+      const id = 'r' + (seqOut++) + '_' + Math.random().toString(36).slice(2, 6);
+      const t = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('TV não respondeu (sessão QR expirada ou fechada)'));
+      }, timeoutMs || 12000);
+      pending.set(id, { resolve, reject, t });
+      try {
+        const enc = await encryptPacket({ id, cid, seq: seqOut++, ts: Date.now(), op, data: data || {} });
+        ws.send(pktPublish('fmtv/s/' + session.room + '/c2t', enc));
+      } catch (e) {
+        pending.delete(id);
+        clearTimeout(t);
+        reject(e);
+      }
+    });
+  }
+
+  async function onConnected() {
+    try {
+      await rpc('ping', {}, 8000);
+      setSecStatus(true, '🔒 Conectado à TV Samsung (100% criptografado · sem PC)');
+      await load();
+      await refreshSpotifyUI();
+    } catch (e) {
+      setSecStatus(false, '🔒 Sessão QR expirada ou encerrada na TV — gere um novo QR na TV');
+    }
+  }
+
+  // MARK: - Swatches & Live Previews
+  function markSwatches(containerId, hex) {
+    const up = (hex || '').toUpperCase();
+    $(containerId).querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b.dataset.hex === up));
+  }
+  function buildSwatches(containerId, pickerId, colors, isHc, isText) {
+    const box = $(containerId), picker = $(pickerId);
+    colors.forEach(hex => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sw'; b.style.background = hex; b.dataset.hex = hex;
+      b.onclick = () => {
+        if (isHc && isText) hcColorIsAuto = false;
+        picker.value = hex; markSwatches(containerId, hex); saveSettings();
+      };
+      box.insertBefore(b, picker);
+    });
+    picker.oninput = () => { if (isHc && isText) hcColorIsAuto = false; markSwatches(containerId, picker.value.toUpperCase()); isHc ? updateWallpaperPreview() : updateClockPreview(); };
+    picker.onchange = () => { if (isHc && isText) hcColorIsAuto = false; markSwatches(containerId, picker.value.toUpperCase()); saveSettings(); };
+  }
+  buildSwatches('textSwatches', 'pickTextColor', TEXT_COLORS, false, true);
+  buildSwatches('strokeSwatches', 'pickStrokeColor', STROKE_COLORS, false, false);
+  buildSwatches('hcTextSwatches', 'pickHcTextColor', TEXT_COLORS, true, true);
+  buildSwatches('hcStrokeSwatches', 'pickHcStrokeColor', STROKE_COLORS, true, false);
+
+  $('hcAutoColBtn').onclick = () => { hcColorIsAuto = true; markSwatches('hcTextSwatches', ''); saveSettings(); notify('Cor da Home: Automática'); };
+  $('copyStandbyClkBtn').onclick = () => {
+    $('selHcFollow').value = 'false';
+    $('selHcStyle').value = $('selClockStyle').value;
+    $('selHcFont').value = $('selClockFont').value;
+    $('selHcBold').value = $('selClockBold').value;
+    $('selHcSize').value = $('selClockSize').value;
+    hcColorIsAuto = false;
+    $('pickHcTextColor').value = $('pickTextColor').value;
+    markSwatches('hcTextSwatches', $('pickHcTextColor').value.toUpperCase());
+    $('selHcStroke').value = $('selClockStroke').value;
+    $('pickHcStrokeColor').value = $('pickStrokeColor').value;
+    markSwatches('hcStrokeSwatches', $('pickHcStrokeColor').value.toUpperCase());
+    $('selHcShadow').value = $('selClockShadow').value;
+    $('selHcOpacity').value = $('selClockOpacity').value;
+    $('selHcSeconds').value = $('selClockSeconds').value;
+    $('selHcDate').value = $('selClockDate').value;
+    $('selHcDateSize').value = $('selClockDateSize').value;
+    $('selHcDateWeight').value = $('selClockDateWeight').value;
+    saveSettings();
+    notify('Estilo copiado para a Home!');
+  };
+
+  function updateWallpaperPreview() {
+    const photos = manifest.photos || [];
+    const pin = $('selWpPin').value;
+    const fit = $('selWpFit').value;
+    const veil = Number($('selWpVeil').value || 40) / 100;
+    const blur = Number($('selWpBlur').value || 0);
+    const item = (pin ? photos.find(p => p.id === pin) : photos[0]) || null;
+    const box = $('wpMedia');
+    box.textContent = '';
+    if (item && previewCache.has(item.id)) {
+      const url = previewCache.get(item.id);
+      const node = document.createElement(item.kind === 'video' ? 'video' : 'img');
+      node.src = url;
+      node.style.objectFit = fit;
+      node.style.filter = blur ? `blur(${blur * 0.5}px)` : '';
+      if (item.kind === 'video') { node.muted = true; node.loop = true; node.autoplay = true; node.playsInline = true; }
+      box.appendChild(node);
+    }
+    $('wpVeil').style.background = `rgba(7,9,15,${veil})`;
+
+    const clk = $('wpClk'), tEl = $('wpClkTime'), dEl = $('wpClkDate');
+    const follow = $('selHcFollow').value === 'true';
+    const show = $('selHcShow').value === 'true';
+    clk.style.display = show ? 'inline-flex' : 'none';
+    if (!show) return;
+    const style = follow ? $('selClockStyle').value : $('selHcStyle').value;
+    const font = follow ? $('selClockFont').value : $('selHcFont').value;
+    const isBold = (follow ? $('selClockBold').value : $('selHcBold').value) === 'true';
+    const size = follow ? $('selClockSize').value : $('selHcSize').value;
+    const pos = $('selHcPos').value;
+    const color = follow ? ($('pickTextColor').value || '#FFFFFF') : (hcColorIsAuto ? '#FFFFFF' : ($('pickHcTextColor').value || '#FFFFFF'));
+    const stroke = Number(follow ? $('selClockStroke').value : $('selHcStroke').value || 0);
+    const strokeCol = follow ? ($('pickStrokeColor').value || '#000000') : ($('pickHcStrokeColor').value || '#000000');
+    const shadow = follow ? $('selClockShadow').value : $('selHcShadow').value;
+    const opacity = Number(follow ? $('selClockOpacity').value : $('selHcOpacity').value || 100) / 100;
+    const showSec = (follow ? $('selClockSeconds').value : $('selHcSeconds').value) === 'true';
+    const showDate = (follow ? $('selClockDate').value : $('selHcDate').value) === 'true';
+    const dateSize = follow ? $('selClockDateSize').value : $('selHcDateSize').value;
+    const dateWeight = follow ? $('selClockDateWeight').value : $('selHcDateWeight').value;
+
+    const fonts = { modern:'-apple-system, Inter, sans-serif', thin:'-apple-system, Inter, sans-serif', serif:'Georgia, serif', mono:'"Courier New", monospace', bold:'"Arial Narrow", Impact, sans-serif', round:'"Trebuchet MS", sans-serif' };
+    const baseW = { modern:'300', thin:'200', serif:'400', mono:'400', bold:'400', round:'400' };
+    const sizes = { xxs:'14px', xs:'17px', small:'21px', medium:'27px', ml:'32px', large:'37px', xlarge:'43px', xxl:'50px' };
+    const dSizes = { xxs:'7px', xs:'8.5px', small:'10px', medium:'11.5px', ml:'13px', large:'15px', xlarge:'17.5px', xxl:'20px' };
+    clk.style.fontFamily = fonts[font] || fonts.modern;
+    clk.style.color = color; clk.style.opacity = String(opacity);
+    tEl.textContent = showSec ? '18:30:45' : '18:30';
+    tEl.style.fontSize = sizes[size] || '27px';
+    tEl.style.fontWeight = isBold ? (font === 'bold' ? '800' : '700') : (baseW[font] || '400');
+    tEl.style.webkitTextStroke = stroke ? `${Math.max(1, Math.round(stroke * 0.55))}px ${strokeCol}` : '0 transparent';
+    dEl.style.display = showDate ? 'block' : 'none';
+    dEl.style.fontSize = dSizes[dateSize] || '11px';
+    dEl.style.fontWeight = String(dateWeight || 700);
+    const sh = shadow === 'soft' ? '0 2px 10px rgba(0,0,0,.78)' : shadow === 'strong' ? '0 3px 14px rgba(0,0,0,.96)' : shadow === 'glow' ? `0 0 12px ${color}` : 'none';
+    tEl.style.textShadow = sh; dEl.style.textShadow = sh;
+    clk.style.borderRadius = style === 'pill' ? '999px' : '12px';
+    clk.style.padding = style === 'none' ? '0' : style === 'pill' ? '6px 14px' : '6px 10px';
+    clk.style.background = style === 'dark' ? 'rgba(8,10,16,.84)' : (style === 'glass' || style === 'pill') ? 'rgba(255,255,255,.16)' : style === 'neon' ? 'rgba(8,12,24,.58)' : 'transparent';
+    clk.style.border = style === 'outline' ? '1.5px solid rgba(255,255,255,.72)' : style === 'neon' ? `1.5px solid ${stroke>0?strokeCol:color}` : (style === 'glass' || style === 'pill') ? '1px solid rgba(255,255,255,.26)' : 'none';
+    clk.style.left = clk.style.right = clk.style.top = clk.style.bottom = 'auto';
+    clk.style.transform = 'none'; clk.style.alignItems = 'flex-start'; clk.style.textAlign = 'left';
+    if (pos === 'tl') { clk.style.left = '12px'; clk.style.top = '10px'; }
+    else if (pos === 'tc') { clk.style.left = '50%'; clk.style.top = '10px'; clk.style.transform = 'translateX(-50%)'; clk.style.alignItems = 'center'; }
+    else if (pos === 'ml') { clk.style.left = '12px'; clk.style.top = '32%'; clk.style.transform = 'translateY(-50%)'; }
+    else if (pos === 'mr') { clk.style.right = '12px'; clk.style.top = '32%'; clk.style.transform = 'translateY(-50%)'; clk.style.alignItems = 'flex-end'; }
+    else if (pos === 'cl') { clk.style.left = '12px'; clk.style.top = '50%'; clk.style.transform = 'translateY(-50%)'; }
+    else if (pos === 'center') { clk.style.left = '50%'; clk.style.top = '50%'; clk.style.transform = 'translate(-50%,-50%)'; clk.style.alignItems = 'center'; }
+    else if (pos === 'cr') { clk.style.right = '12px'; clk.style.top = '50%'; clk.style.transform = 'translateY(-50%)'; clk.style.alignItems = 'flex-end'; }
+    else if (pos === 'bl') { clk.style.left = '12px'; clk.style.bottom = '42px'; }
+    else if (pos === 'br') { clk.style.right = '12px'; clk.style.bottom = '42px'; clk.style.alignItems = 'flex-end'; }
+  }
+
+  function updateClockPreview() {
+    const box = $('pvClock');
+    const show = $('selClock').value === 'true';
+    box.style.display = show ? 'inline-flex' : 'none';
+    if (!show) return;
+    const style = $('selClockStyle').value, font = $('selClockFont').value, isBold = $('selClockBold').value === 'true';
+    const size = $('selClockSize').value, pos = $('selClockPos').value;
+    const color = $('pickTextColor').value || '#FFFFFF';
+    const stroke = Number($('selClockStroke').value || 0), strokeCol = $('pickStrokeColor').value || '#000000';
+    const shadow = $('selClockShadow').value, opacity = Number($('selClockOpacity').value || 100) / 100;
+    const showSec = $('selClockSeconds').value === 'true', showDate = $('selClockDate').value === 'true';
+    const dateSize = $('selClockDateSize').value || 'medium', dateWeight = $('selClockDateWeight').value || '700';
+
+    const fonts = { modern:'-apple-system, Inter, sans-serif', thin:'-apple-system, Inter, sans-serif', serif:'Georgia, serif', mono:'"Courier New", monospace', bold:'"Arial Narrow", Impact, sans-serif', round:'"Trebuchet MS", sans-serif' };
+    const baseW = { modern:'300', thin:'200', serif:'400', mono:'400', bold:'400', round:'400' };
+    const sizes = { xxs:'16px', xs:'20px', small:'24px', medium:'32px', ml:'39px', large:'46px', xlarge:'54px', xxl:'64px' };
+    const dSizes = { xxs:'8px', xs:'10px', small:'12px', medium:'14px', ml:'17px', large:'20px', xlarge:'23px', xxl:'27px' };
+    box.style.color = color; box.style.fontFamily = fonts[font] || fonts.modern; box.style.opacity = String(opacity);
+    const tEl = $('pvTime'), dEl = $('pvDate');
+    tEl.textContent = showSec ? '18:30:45' : '18:30';
+    tEl.style.fontSize = sizes[size] || '32px';
+    tEl.style.fontWeight = isBold ? (font === 'bold' ? '800' : '700') : (baseW[font] || '400');
+    tEl.style.webkitTextStroke = stroke ? `${Math.max(1, Math.round(stroke * 0.65))}px ${strokeCol}` : '0 transparent';
+    dEl.style.display = showDate ? 'block' : 'none';
+    dEl.style.fontSize = dSizes[dateSize] || '14px';
+    dEl.style.fontWeight = String(dateWeight);
+    const sh = shadow === 'soft' ? '0 3px 12px rgba(0,0,0,.78)' : shadow === 'strong' ? '0 5px 18px rgba(0,0,0,.96)' : shadow === 'glow' ? `0 0 14px ${color}` : 'none';
+    tEl.style.textShadow = sh; dEl.style.textShadow = sh;
+    box.style.borderRadius = style === 'pill' ? '999px' : '16px';
+    box.style.padding = style === 'none' ? '0' : style === 'pill' ? '10px 22px' : '10px 16px';
+    box.style.background = style === 'dark' ? 'rgba(8,10,16,.86)' : (style === 'glass' || style === 'pill') ? 'rgba(255,255,255,.16)' : style === 'neon' ? 'rgba(8,12,24,.58)' : 'transparent';
+    box.style.border = style === 'outline' ? '1.5px solid rgba(255,255,255,.72)' : style === 'neon' ? `2px solid ${stroke>0?strokeCol:color}` : (style === 'glass' || style === 'pill') ? '1px solid rgba(255,255,255,.28)' : 'none';
+    box.style.left = box.style.right = box.style.top = box.style.bottom = 'auto';
+    box.style.transform = 'none'; box.style.textAlign = 'left'; box.style.alignItems = 'flex-start';
+    if (pos === 'bl') { box.style.left = '14px'; box.style.bottom = '14px'; }
+    else if (pos === 'br') { box.style.right = '14px'; box.style.bottom = '14px'; box.style.alignItems = 'flex-end'; }
+    else if (pos === 'cl') { box.style.left = '14px'; box.style.top = '50%'; box.style.transform = 'translateY(-50%)'; }
+    else if (pos === 'cr') { box.style.right = '14px'; box.style.top = '50%'; box.style.transform = 'translateY(-50%)'; box.style.alignItems = 'flex-end'; }
+    else if (pos === 'tl') { box.style.left = '14px'; box.style.top = '14px'; }
+    else if (pos === 'tr') { box.style.right = '14px'; box.style.top = '14px'; box.style.alignItems = 'flex-end'; }
+    else { box.style.left = '50%'; box.style.top = '50%'; box.style.transform = 'translate(-50%,-50%)'; box.style.alignItems = 'center'; }
+  }
+
+  // Strictly DOM-built gallery (ZERO raw innerHTML -> ZERO XSS!)
+  function render() {
+    const photos = manifest.photos || [];
+    const st = manifest.settings || {};
+    $('countPill').textContent = photos.length + (photos.length === 1 ? ' item' : ' itens');
+    $('clearBtn').style.display = photos.length ? '' : 'none';
+
+    const pinSel = $('selWpPin');
+    pinSel.textContent = '';
+    const optAll = document.createElement('option');
+    optAll.value = ''; optAll.textContent = 'Passar todas (Slideshow)';
+    pinSel.appendChild(optAll);
+    photos.forEach((p, i) => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `Fixar: ${i + 1}. ${p.name}`;
+      pinSel.appendChild(opt);
+    });
+
+    $('selHomeMode').value = st.homeMode || 'standby';
+    pinSel.value = st.wallpaperPin || '';
+    $('selWpFit').value = st.wallpaperFit || 'cover';
+    $('selWpVeil').value = String(st.wallpaperVeil !== undefined ? st.wallpaperVeil : 40);
+    $('selWpBlur').value = String(st.wallpaperBlur !== undefined ? st.wallpaperBlur : 0);
+    $('selWpInterval').value = String(st.wallpaperIntervalSec || 30);
+    $('selMode').value = st.mode || 'custom';
+    $('selFit').value = st.fitMode || 'contain';
+    $('selIdle').value = String(st.idleMin !== undefined ? st.idleMin : 3);
+    $('selInterval').value = String(st.intervalSec || 15);
+    $('selMediaDur').value = String(st.mediaDurationSec !== undefined ? st.mediaDurationSec : 180);
+    $('selEco').value = String(st.ecoMin !== undefined ? st.ecoMin : 10);
+    $('selPowerOff').value = String(st.powerOffMin !== undefined ? st.powerOffMin : 20);
+    $('selSaverBright').value = String(st.saverBrightness !== undefined ? st.saverBrightness : 100);
+    const pBtn = $('pairTvBtn');
+    pBtn.textContent = manifest.tvPaired ? '✓ TV Pareada (Reparear)' : 'Parear TV (1×)';
+    pBtn.className = manifest.tvPaired ? 'btn ok' : 'btn';
+
+    $('selClock').value = String(st.showClock !== false);
+    $('selClockStyle').value = st.clockStyle || 'glass';
+    $('selClockFont').value = st.clockFont || 'modern';
+    $('selClockBold').value = String(st.clockBold === true);
+    $('selClockSize').value = st.clockSize || 'medium';
+    $('selClockPos').value = st.clockPos || 'bl';
+    const col = (st.clockColor || '#FFFFFF').toUpperCase();
+    const sCol = (st.clockStrokeColor || '#000000').toUpperCase();
+    $('pickTextColor').value = /^#[0-9A-F]{6}$/.test(col) ? col : '#FFFFFF';
+    $('pickStrokeColor').value = /^#[0-9A-F]{6}$/.test(sCol) ? sCol : '#000000';
+    markSwatches('textSwatches', $('pickTextColor').value);
+    markSwatches('strokeSwatches', $('pickStrokeColor').value);
+    $('selClockStroke').value = String(st.clockStroke || 0);
+    $('selClockShadow').value = st.clockShadow || 'soft';
+    $('selClockOpacity').value = String(st.clockOpacity || 100);
+    $('selClockSeconds').value = String(st.clockSeconds === true);
+    $('selClockDate').value = String(st.clockDate !== false);
+    $('selClockDateSize').value = st.clockDateSize || 'medium';
+    $('selClockDateWeight').value = String(st.clockDateWeight || 700);
+
+    $('selHcFollow').value = String(st.hcFollowStandby === true);
+    $('selHcShow').value = String(st.hcShow !== false);
+    $('selHcPos').value = st.hcPos || 'ml';
+    $('selHcStyle').value = st.hcStyle || 'none';
+    $('selHcFont').value = st.hcFont || 'modern';
+    $('selHcBold').value = String(st.hcBold === true);
+    $('selHcSize').value = st.hcSize || 'medium';
+    const hcCol = st.hcColor || 'auto';
+    hcColorIsAuto = hcCol === 'auto';
+    $('pickHcTextColor').value = /^#[0-9A-Fa-f]{6}$/.test(hcCol) ? hcCol.toUpperCase() : '#FFFFFF';
+    markSwatches('hcTextSwatches', hcColorIsAuto ? '' : $('pickHcTextColor').value);
+    $('selHcStroke').value = String(st.hcStroke || 0);
+    const hcSCol = (st.hcStrokeColor || '#000000').toUpperCase();
+    $('pickHcStrokeColor').value = /^#[0-9A-F]{6}$/.test(hcSCol) ? hcSCol : '#000000';
+    markSwatches('hcStrokeSwatches', $('pickHcStrokeColor').value);
+    $('selHcShadow').value = st.hcShadow || 'soft';
+    $('selHcOpacity').value = String(st.hcOpacity || 100);
+    $('selHcSeconds').value = String(st.hcSeconds === true);
+    $('selHcDate').value = String(st.hcDate !== false);
+    $('selHcDateSize').value = st.hcDateSize || 'medium';
+    $('selHcDateWeight').value = String(st.hcDateWeight || 700);
+
+    updateWallpaperPreview();
+    updateClockPreview();
+
+    const g = $('gallery');
+    g.textContent = '';
+    if (!photos.length) {
+      const emp = document.createElement('div');
+      emp.className = 'empty';
+      emp.textContent = 'Nenhuma mídia salva na TV ainda. Envie fotos em qualidade original, GIFs ou vídeos MP4 acima!';
+      g.appendChild(emp);
+      return;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    const pinnedId = st.wallpaperPin || '';
+    photos.forEach((p, idx) => {
+      const isPinned = pinnedId === p.id;
+      const card = document.createElement('div');
+      card.className = 'photo' + (isPinned ? ' pinned' : '');
+
+      const tbox = document.createElement('div');
+      tbox.className = 'thumb-box';
+      if (previewCache.has(p.id)) {
+        const node = document.createElement(p.kind === 'video' ? 'video' : 'img');
+        node.src = previewCache.get(p.id);
+        if (p.kind === 'video') { node.muted = true; node.playsInline = true; node.loop = true; node.autoplay = true; }
+        tbox.appendChild(node);
+      } else {
+        tbox.textContent = p.kind === 'video' ? '🎬 Vídeo na TV' : (p.kind === 'gif' ? '🎞 GIF na TV' : '🖼 Foto HD na TV');
+        if (p.kind !== 'video' && p.size > 0 && p.size <= 250 * 1024) {
+          rpc('get_thumb', { id: p.id }, 8000).then(r => {
+            if (r && r.ok && r.b64 && /^image\/(jpeg|png|webp|gif)$/.test(r.mime)) {
+              const url = 'data:' + r.mime + ';base64,' + r.b64;
+              previewCache.set(p.id, url);
+              tbox.textContent = '';
+              const img = document.createElement('img');
+              img.src = url;
+              tbox.appendChild(img);
+              updateWallpaperPreview();
+            }
+          }).catch(() => {});
+        }
+      }
+      card.appendChild(tbox);
+
+      if (p.kind === 'video' || p.kind === 'gif') {
+        const b = document.createElement('span');
+        b.className = 'badge ' + p.kind;
+        b.textContent = p.kind === 'video' ? 'VÍDEO' : 'GIF';
+        card.appendChild(b);
+      }
+      if (isPinned) {
+        const wb = document.createElement('span');
+        wb.className = 'badge wp'; wb.textContent = '★ WALLPAPER';
+        card.appendChild(wb);
+      }
+      const dimsTxt = (p.width && p.height) ? `${p.width}×${p.height}` : '';
+      const sizeTxt = p.size ? (p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : Math.round(p.size / 1024) + ' KB') : '';
+      if (dimsTxt || sizeTxt) {
+        const rb = document.createElement('span');
+        rb.className = 'badge res';
+        rb.textContent = [dimsTxt, sizeTxt].filter(Boolean).join(' · ');
+        card.appendChild(rb);
+      }
+
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const nm = document.createElement('span');
+      nm.className = 'name'; nm.title = p.name; nm.textContent = `${idx + 1}. ${p.name}`;
+      bar.appendChild(nm);
+
+      const pinB = document.createElement('button');
+      pinB.type = 'button'; pinB.className = 'mini pin' + (isPinned ? ' on' : ''); pinB.textContent = '★';
+      pinB.title = 'Fixar como Wallpaper';
+      pinB.onclick = async () => {
+        $('selWpPin').value = isPinned ? '' : p.id;
+        await saveSettings();
+        await load();
+        notify(isPinned ? 'Wallpaper voltou para slideshow' : 'Fixado como Wallpaper!');
+      };
+      bar.appendChild(pinB);
+
+      if (idx > 0) {
+        const mvL = document.createElement('button');
+        mvL.type = 'button'; mvL.className = 'mini'; mvL.textContent = '←';
+        mvL.onclick = () => reorder(idx, idx - 1);
+        bar.appendChild(mvL);
+      }
+      if (idx < photos.length - 1) {
+        const mvR = document.createElement('button');
+        mvR.type = 'button'; mvR.className = 'mini'; mvR.textContent = '→';
+        mvR.onclick = () => reorder(idx, idx + 1);
+        bar.appendChild(mvR);
+      }
+      const delB = document.createElement('button');
+      delB.type = 'button'; delB.className = 'mini del'; delB.textContent = '✕';
+      delB.onclick = async () => {
+        await rpc('delete_photo', { id: p.id });
+        await load();
+        notify('Item removido da TV');
+      };
+      bar.appendChild(delB);
+
+      card.appendChild(bar);
+      grid.appendChild(card);
+    });
+    g.appendChild(grid);
+  }
+
+  async function reorder(from, to) {
+    const ids = (manifest.photos || []).map(x => x.id);
+    const [moved] = ids.splice(from, 1);
+    ids.splice(to, 0, moved);
+    await rpc('reorder_photos', { ids });
+    await load();
+    notify('Ordem atualizada na TV');
+  }
+
+  async function load() {
+    manifest = await rpc('get_manifest', {}, 12000);
+    render();
+  }
+
+  async function saveSettings() {
+    updateWallpaperPreview();
+    updateClockPreview();
+    const payload = {
+      homeMode: $('selHomeMode').value,
+      wallpaperPin: $('selWpPin').value,
+      wallpaperFit: $('selWpFit').value,
+      wallpaperVeil: Number($('selWpVeil').value),
+      wallpaperBlur: Number($('selWpBlur').value),
+      wallpaperIntervalSec: Number($('selWpInterval').value),
+      mode: $('selMode').value,
+      fitMode: $('selFit').value,
+      idleMin: Number($('selIdle').value),
+      intervalSec: Number($('selInterval').value),
+      mediaDurationSec: Number($('selMediaDur').value),
+      ecoMin: Number($('selEco').value),
+      powerOffMin: Number($('selPowerOff').value),
+      saverBrightness: Number($('selSaverBright').value),
+      spotifyTvAudio: true,
+      showClock: $('selClock').value === 'true',
+      clockStyle: $('selClockStyle').value,
+      clockFont: $('selClockFont').value,
+      clockBold: $('selClockBold').value === 'true',
+      clockSize: $('selClockSize').value,
+      clockPos: $('selClockPos').value,
+      clockColor: $('pickTextColor').value.toUpperCase(),
+      clockStroke: Number($('selClockStroke').value),
+      clockStrokeColor: $('pickStrokeColor').value.toUpperCase(),
+      clockShadow: $('selClockShadow').value,
+      clockOpacity: Number($('selClockOpacity').value),
+      clockSeconds: $('selClockSeconds').value === 'true',
+      clockDate: $('selClockDate').value === 'true',
+      clockDateSize: $('selClockDateSize').value,
+      clockDateWeight: Number($('selClockDateWeight').value),
+      hcFollowStandby: $('selHcFollow').value === 'true',
+      hcShow: $('selHcShow').value === 'true',
+      hcPos: $('selHcPos').value,
+      hcStyle: $('selHcStyle').value,
+      hcFont: $('selHcFont').value,
+      hcBold: $('selHcBold').value === 'true',
+      hcSize: $('selHcSize').value,
+      hcColor: hcColorIsAuto ? 'auto' : $('pickHcTextColor').value.toUpperCase(),
+      hcStroke: Number($('selHcStroke').value),
+      hcStrokeColor: $('pickHcStrokeColor').value.toUpperCase(),
+      hcShadow: $('selHcShadow').value,
+      hcOpacity: Number($('selHcOpacity').value),
+      hcSeconds: $('selHcSeconds').value === 'true',
+      hcDate: $('selHcDate').value === 'true',
+      hcDateSize: $('selHcDateSize').value,
+      hcDateWeight: Number($('selHcDateWeight').value)
+    };
+    try {
+      await rpc('save_settings', payload);
+      notify('Salvo na TV!');
+    } catch (e) { notify(e.message); }
+  }
+
+  [
+    'selHomeMode','selWpPin','selWpFit','selWpVeil','selWpBlur','selWpInterval',
+    'selMode','selFit','selIdle','selInterval','selMediaDur','selEco','selPowerOff','selSaverBright',
+    'selClock','selClockStyle','selClockFont','selClockBold','selClockSize','selClockPos',
+    'selClockStroke','selClockShadow','selClockOpacity','selClockSeconds','selClockDate','selClockDateSize','selClockDateWeight',
+    'selHcFollow','selHcShow','selHcPos','selHcStyle','selHcFont','selHcBold','selHcSize',
+    'selHcStroke','selHcShadow','selHcOpacity','selHcSeconds','selHcDate','selHcDateSize','selHcDateWeight'
+  ].forEach(id => { $(id).onchange = saveSettings; });
+
+  // Encrypted chunked original-quality upload straight to TV internal flash
+  async function uploadOne(file, idx, totalFiles) {
+    let mime = (file.type || '').toLowerCase();
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!mime) {
+      if (ext === 'jpg' || ext === 'jpeg') mime = 'image/jpeg';
+      else if (ext === 'png') mime = 'image/png';
+      else if (ext === 'webp') mime = 'image/webp';
+      else if (ext === 'gif') mime = 'image/gif';
+      else if (ext === 'mp4' || ext === 'm4v') mime = 'video/mp4';
+      else if (ext === 'webm') mime = 'video/webm';
+    }
+    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 60) || 'Midia';
+    const init = await rpc('upload_init', { name: cleanName, mime, size: file.size }, 12000);
+    const uid = init.uploadId;
+    const CHUNK = 36 * 1024; // 36 KB raw -> ~48 KB encrypted MQTT packet (smooth & reliable!)
+    const buf = new Uint8Array(await file.arrayBuffer());
+    $('upProg').style.display = 'block';
+    for (let off = 0; off < buf.length; off += CHUNK) {
+      const slice = buf.subarray(off, Math.min(buf.length, off + CHUNK));
+      await rpc('upload_chunk', { uploadId: uid, b64: bytesToB64(slice) }, 15000);
+      const pct = Math.min(100, Math.round(((off + slice.length) / buf.length) * 100));
+      $('upBar').style.width = pct + '%';
+      notify(`Enviando criptografado ${idx + 1}/${totalFiles} · ${pct}%`);
+    }
+    const done = await rpc('upload_finish', { uploadId: uid }, 15000);
+    if (done && done.photo && done.photo.id) {
+      previewCache.set(done.photo.id, URL.createObjectURL(file));
+    }
+    return done;
+  }
+
+  $('fileInput').onchange = async e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    let ok = 0;
+    for (let i = 0; i < files.length; i++) {
+      try {
+        await uploadOne(files[i], i, files.length);
+        ok++;
+      } catch (err) {
+        notify('Erro: ' + err.message);
+      }
+    }
+    $('upProg').style.display = 'none';
+    $('upBar').style.width = '0%';
+    await load();
+    if (ok) notify(ok === 1 ? '1 item salvo na TV em qualidade original!' : `${ok} itens salvos na TV!`);
+  };
+
+  $('testBtn').onclick = async () => {
+    try { await rpc('trigger_standby'); notify('Standby ativado na TV!'); }
+    catch (e) { notify(e.message); }
+  };
+  $('refreshBtn').onclick = async () => {
+    try { await load(); notify('Galeria atualizada!'); }
+    catch (e) { notify(e.message); }
+  };
+  $('clearBtn').onclick = async () => {
+    if (!confirm('Remover todas as mídias salvas na TV?')) return;
+    await rpc('clear_photos');
+    await load();
+    notify('Galeria limpa');
+  };
+  $('pairTvBtn').onclick = async () => {
+    notify('Olhe para a TV e clique em "Permitir" no aviso da Samsung…');
+    try {
+      const r = await rpc('tv_pair', {}, 28000);
+      if (r && r.ok) { await load(); notify('TV pareada!'); }
+      else notify('Falha ao parear: ' + ((r && r.error) || 'tente novamente'));
+    } catch (e) { notify(e.message); }
+  };
+  let powerWait = false;
+  $('tvOffBtn').onclick = async () => {
+    if (powerWait) return;
+    if (!confirm('Desligar a TV Samsung agora?')) return;
+    powerWait = true; $('tvOffBtn').disabled = true;
+    const msg = $('tvOffMessage'); msg.hidden = false; msg.textContent = 'Enviando comando de desligar…';
+    try {
+      const r = await rpc('tv_power_off', { confirmed: true }, 10000);
+      msg.textContent = r && r.ok ? 'Comando enviado à TV!' : ((r && r.message) || 'Não foi possível desligar.');
+    } catch (e) { msg.textContent = e.message; }
+    finally { setTimeout(() => { powerWait = false; $('tvOffBtn').disabled = false; }, 12000); }
+  };
+
+  // MARK: - Spotify Speaker controls (100% On-TV!)
+  function fmtMs(ms) {
+    const s = Math.max(0, Math.floor((ms || 0) / 1000));
+    return Math.floor(s / 60) + ':' + ((s % 60) < 10 ? '0' : '') + (s % 60);
+  }
+  function applySpotifyState(sp) {
+    if (!sp) return;
+    lastSpeakerOn = !!sp.speakerOn;
+    const pill = $('spotPill'), pbtn = $('spotPowerBtn');
+    if (!sp.speakerOn) {
+      pill.textContent = '○ Desligada';
+      pbtn.textContent = '🔊 Ligar caixinha'; pbtn.className = 'btn ok';
+    } else if (sp.connected) {
+      pill.textContent = sp.userName ? ('● ' + sp.userName) : '● Ligada na TV';
+      pbtn.textContent = '🔇 Desligar caixinha'; pbtn.className = 'btn danger';
+    } else {
+      pill.textContent = '○ Conectando…';
+      pbtn.textContent = '🔇 Desligar caixinha'; pbtn.className = 'btn danger';
+    }
+    if (document.activeElement !== $('inpSpotName') && sp.deviceName) $('inpSpotName').value = sp.deviceName;
+    $('spotTitle').textContent = !sp.speakerOn
+      ? 'Caixinha desligada (aperte 0 na TV para ligar)'
+      : (sp.title || ('Caixinha "' + (sp.deviceName || 'TV Peu') + '" ligada na TV'));
+    $('spotProgressTxt').textContent = !sp.speakerOn
+      ? 'Roda 100% na TV (sem PC) · Aperte 0 no controle ou clique acima'
+      : (sp.durationMs > 0
+        ? (fmtMs(sp.progressMs) + ' / ' + fmtMs(sp.durationMs) + (sp.artist ? ' · ' + sp.artist : ''))
+        : ('Abra o Spotify → Dispositivos → selecione "' + (sp.deviceName || 'TV Peu') + '"'));
+    $('spotPlayBtn').textContent = sp.playing ? '⏸' : '▶';
+    if (sp.coverUrl && /^https:\/\/i\.scdn\.co\//.test(sp.coverUrl)) {
+      $('spotCover').src = sp.coverUrl;
+      $('spotCover').style.display = 'block';
+      $('spotIconFallback').style.display = 'none';
+    } else {
+      $('spotCover').style.display = 'none';
+      $('spotIconFallback').style.display = 'flex';
+    }
+    if (sp.pairCode) {
+      $('spotPairBox').style.display = 'block';
+      $('spotPairCode').textContent = sp.pairCode;
+      $('spotPairLink').href = 'https://spotify.com/pair';
+    } else {
+      $('spotPairBox').style.display = 'none';
+    }
+  }
+  async function refreshSpotifyUI() {
+    try { applySpotifyState(await rpc('spotify_state', {}, 8000)); } catch (_) {}
+  }
+  $('spotPowerBtn').onclick = async () => {
+    const next = !lastSpeakerOn;
+    notify(next ? 'Ligando caixinha na TV…' : 'Desligando caixinha…');
+    try { applySpotifyState(await rpc('spotify_power', { on: next }, 20000)); notify(next ? 'Caixinha ligada na TV!' : 'Caixinha desligada!'); }
+    catch (e) { notify(e.message); }
+  };
+  const spotCmd = a => rpc('spotify_control', { action: a }).then(() => setTimeout(refreshSpotifyUI, 350)).catch(e => notify(e.message));
+  $('spotPrevBtn').onclick = () => spotCmd('prev');
+  $('spotBack10Btn').onclick = () => spotCmd('seek_back');
+  $('spotPlayBtn').onclick = () => spotCmd('toggle');
+  $('spotFwd10Btn').onclick = () => spotCmd('seek_fwd');
+  $('spotNextBtn').onclick = () => spotCmd('next');
+  $('saveSpotNameBtn').onclick = async () => {
+    const name = ($('inpSpotName').value || '').trim() || 'TV Peu';
+    try { applySpotifyState(await rpc('spotify_config', { deviceName: name })); notify('Renomeada para "' + name + '"!'); }
+    catch (e) { notify(e.message); }
+  };
+  $('spotPairBtn').onclick = async () => {
+    notify('Gerando código em spotify.com/pair…');
+    try { applySpotifyState(await rpc('spotify_config', { authMode: 'device_auth' }, 15000)); }
+    catch (e) { notify(e.message); }
+  };
+  $('spotLogoutBtn').onclick = async () => {
+    try { applySpotifyState(await rpc('spotify_logout', {}, 12000)); notify('Conta desconectada.'); }
+    catch (e) { notify(e.message); }
+  };
+
+  // Init WebCrypto AES-256-GCM key from #k= fragment and connect!
+  (async () => {
+    try {
+      const rawKey = b64uToBytes(session.key);
+      if (rawKey.length !== 32) throw new Error('Chave inválida');
+      cryptoKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+      connectWs();
+      setInterval(() => { if (connected) refreshSpotifyUI(); }, 4000);
+    } catch (_) {
+      $('appView').style.display = 'none';
+      $('lockedView').style.display = 'block';
+    }
+  })();
+})();
+</script>
+</body>
+</html>

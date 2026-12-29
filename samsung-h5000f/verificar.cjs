@@ -4,9 +4,10 @@ const path = require('node:path');
 
 const appDir = path.join(__dirname, 'atualizacao', 'app');
 
-assert(fs.readFileSync(path.join(appDir, 'config.xml'), 'utf8').includes('version="3.3.7"'), 'config.xml must be 3.3.7');
+const cfgXml = fs.readFileSync(path.join(appDir, 'config.xml'), 'utf8');
+assert(cfgXml.includes('version="4.0.0"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.0 with FreeMyTVio.Service');
 const cfgJs = fs.readFileSync(path.join(appDir, 'config.js'), 'utf8');
-assert(cfgJs.includes('"city": "Aracaju, SE"') && cfgJs.includes('"latitude": "-10.9472"') && cfgJs.includes('"longitude": "-37.0731"'), 'Default city must be Aracaju, SE');
+assert(cfgJs.includes('"city": "Aracaju, SE"') && cfgJs.includes('"latitude": "-10.9472"') && cfgJs.includes('"longitude": "-37.0731"') && cfgJs.includes('"standbyServer": "http://127.0.0.1:8765"'), 'Default city must be Aracaju, SE and server 127.0.0.1:8765');
 
 const standbyJs = fs.readFileSync(path.join(appDir, 'standby.js'), 'utf8');
 assert(standbyJs.includes("homeMode: 'standby'") && !standbyJs.includes("prefs.homeMode='both'"), 'Default homeMode must stay standby (Imagens do Standby) with no forced migration to series');
@@ -22,7 +23,7 @@ assert(html.includes('id="speakerToast"') && html.includes('id="spotAudio"') && 
 assert(!html.includes('id="miniSpot"'), 'index.html must not contain miniSpot HUD');
 
 const homeJs = fs.readFileSync(path.join(appDir, 'home.js'), 'utf8');
-assert(homeJs.includes("'Caixinha ligada!'") && homeJs.includes("'Caixinha desligada!'") && homeJs.includes('}, 3000);'), 'home.js must show 3s Caixinha ligada!/desligada! toast on key 0');
+assert(homeJs.includes("'Caixinha ligada!'") && homeJs.includes("'Caixinha desligada!'") && homeJs.includes('durationMs || 3000'), 'home.js must show 3s Caixinha ligada!/desligada! toast on key 0');
 assert(homeJs.includes('setSpeakerPower(true') && homeJs.includes('setSpeakerPower(false)'), 'home.js must toggle speaker power on/off');
 assert(!homeJs.includes("label:'Caixinha (0)'") && !homeJs.includes("label: 'Caixinha de som (Botão 0)'") && !homeJs.includes('Mini Spotify'), 'Drawer and Settings must not have Mini Spotify / Caixinha button');
 assert(homeJs.includes('if(k===48){handleMiniSpotKey(48);return;}'), 'Key 0 must toggle speaker without calling poke(false) so Standby stays open');
@@ -37,4 +38,11 @@ assert(srv.includes('/api/spotify/speaker-power') && srv.includes('set_speaker_p
 assert(srv.includes('class PulseAudioTcpSink') && srv.includes('audio_backend: pulseaudio') && srv.includes('close_tv_native_spotify'), 'Server must route Spotify audio exclusively via PulseAudioTcpSink with zero PC sound');
 assert(srv.includes('_check_csrf') && srv.includes('function escHtml'), 'Security hardening must stay intact');
 
-console.log('ALL v3.3.7 TV-ONLY SPEAKER + NO MINI SPOTIFY BUTTON + SECURITY CHECKS PASSED!');
+const svcIndex = fs.readFileSync(path.join(appDir, 'service', 'index.js'), 'utf8');
+const svcBridge = fs.readFileSync(path.join(appDir, 'service', 'bridge.js'), 'utf8');
+const svcSpot = fs.readFileSync(path.join(appDir, 'service', 'spotify-speaker.js'), 'utf8');
+assert(svcIndex.includes("server.listen(PORT, '127.0.0.1')") && svcIndex.includes('checkLoopbackHost') && svcIndex.includes('validateMagicBytes'), 'On-TV service must bind 127.0.0.1 only with host/CSRF/magic-byte guards');
+assert(svcBridge.includes('aes-256-gcm') && svcBridge.includes('IDLE_TTL_MS'), 'Bridge must enforce AES-256-GCM E2EE and idle TTL');
+assert(svcSpot.includes('isSafePublicHttpsUrl') && !svcSpot.includes("'Access-Control-Allow-Origin': '*'"), 'Spotify streamer must avoid wildcard CORS and guard CDN URLs');
+
+console.log('ALL v4.0.0 100% ON-TV SPEAKER + E2EE BRIDGE + SECURITY CHECKS PASSED!');

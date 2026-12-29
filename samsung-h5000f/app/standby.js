@@ -14,7 +14,34 @@ window.StandbyMgr = (function () {
   var MAX_CACHE_BYTES = 12 * 1024 * 1024;
   var LEGACY_COLORS = { white: '#FFFFFF', warm: '#FFE08A', ice: '#9FD8FF', mint: '#7CF5C8' };
 
-  var DEFAULT_SERVER = (window.CONFIG && window.CONFIG.standbyServer) || 'http://192.168.0.26:8765';
+  var DEFAULT_SERVER = (window.CONFIG && window.CONFIG.standbyServer) || 'http://127.0.0.1:8765';
+  var SERVICE_APP_ID = 'FreeMyTVio.Service';
+  var V4_MIGRATED_KEY = 'h5000.standby.v4migrated';
+  var bridgeInfo = { active: false, connected: false, peerConnected: false, qrUrl: '', expiresInSec: 0 };
+  var lastServiceLaunchAt = 0;
+
+  function isLocalTvUrl(u) {
+    return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(String(u || '').trim());
+  }
+
+  function ensureTvService(done) {
+    var now = Date.now();
+    if (now - lastServiceLaunchAt < 2500) {
+      if (done) done(true);
+      return;
+    }
+    lastServiceLaunchAt = now;
+    try {
+      if (window.tizen && window.tizen.application && window.tizen.ApplicationControl) {
+        var ctrl = new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service');
+        window.tizen.application.launchAppControl(ctrl, SERVICE_APP_ID,
+          function () { if (done) done(true); },
+          function () { if (done) done(false); });
+        return;
+      }
+    } catch (e) {}
+    if (done) done(false);
+  }
   var prefs = {
     homeMode: 'standby',
     wallpaperPin: '',
@@ -141,8 +168,15 @@ window.StandbyMgr = (function () {
     localDirty = localStorage.getItem(DIRTY_KEY) === '1';
   } catch (e) {}
   try {
+    var v4done = localStorage.getItem(V4_MIGRATED_KEY) === '1';
     var savedS = localStorage.getItem(SERVER_KEY);
-    if (savedS && /^https?:\/\/.+/.test(savedS.trim())) serverUrl = savedS.trim().replace(/\/+$/, '');
+    if (!v4done && isLocalTvUrl(DEFAULT_SERVER)) {
+      serverUrl = DEFAULT_SERVER;
+      localStorage.setItem(SERVER_KEY, serverUrl);
+      localStorage.setItem(V4_MIGRATED_KEY, '1');
+    } else if (savedS && /^https?:\/\/.+/.test(savedS.trim())) {
+      serverUrl = savedS.trim().replace(/\/+$/, '');
+    }
   } catch (e) {}
 
   function notify() {
@@ -361,10 +395,18 @@ window.StandbyMgr = (function () {
     httpJson(base+'/api/manifest',function(err,man){
       if(epoch!==readEpoch){end(false);return;}
       if(err || !man || !Array.isArray(man.photos) || typeof man.version!=='number'){
-        var was=online;online=false;end(false,'PC indisponível · galeria mantida',was);return;
+        var was=online;online=false;
+        if (isLocalTvUrl(base)) {
+          ensureTvService();
+          end(false,'Iniciando serviço interno da TV…',was);
+        } else {
+          end(false,'PC indisponível · galeria mantida',was);
+        }
+        return;
       }
       var changed=!online || tvPaired!==!!man.tvPaired;
       online=true;tvPaired=!!man.tvPaired;
+      if (man.bridge && typeof man.bridge === 'object') bridgeInfo = man.bridge;
       restoreMissing(man.tvPrefs||{});
       if(!localDirty && man.settings && (!hasLocalPrefs || man.version>lastVersion)){
         var before=JSON.stringify(prefs);
@@ -377,6 +419,7 @@ window.StandbyMgr = (function () {
       }
       if(changed){persistMeta();notify();}
       queueWrite();
+      var onTvLocal = isLocalTvUrl(base);
       var old=Object.create(null),seen=Object.create(null),result=[],queue=[],total=0,streamed=0,invalid=false;
       items.forEach(function(it){old[it.id]=it;});
       var order=man.photos.map(function(it,i){return i;});
@@ -386,9 +429,10 @@ window.StandbyMgr = (function () {
         if(!p || !p.id || seen[p.id] || typeof p.url!=='string' || !/^\/[^/]/.test(p.url)){invalid=true;return;}
         seen[p.id]=true;
         var size=Number(p.size)||0, k=p.kind || (/^video\//.test(p.mime)?'video':p.mime==='image/gif'?'gif':'image');
-        var entry={id:p.id,name:p.name||'Mídia',kind:k,mime:p.mime||'',src:'',remoteUrl:base+p.url,size:size};
+        var entry={id:p.id,name:p.name||'Mídia',kind:k,mime:p.mime||'',src:onTvLocal?(base+p.url):'',remoteUrl:base+p.url,size:size};
         result[i]=entry;
         if(size<0){invalid=true;return;}
+        if(onTvLocal) return; // Files already live on TV flash disk (2.3 GB) — no IndexedDB copy needed!
         if((k==='video' && size>MAX_CACHE_BYTES)||total+size>MEDIA_CAP){
           streamed++;return;
         }
@@ -408,8 +452,12 @@ window.StandbyMgr = (function () {
         if(redraw){items=result;galleryGeneration++;}
         if(lastVersion<man.version || redraw){lastVersion=Math.max(lastVersion,man.version);persistMeta();}
         staged=Object.create(null);
-        end(true,streamed?(result.length-streamed)+' em cache · '+streamed+' via PC':'Galeria sincronizada · '+result.length+' mídia(s)',redraw);
+        var msg = onTvLocal
+          ? ('100% na TV · ' + result.length + (result.length === 1 ? ' mídia salva' : ' mídias salvas'))
+          : (streamed ? (result.length-streamed)+' em cache · '+streamed+' via PC' : 'Galeria sincronizada · '+result.length+' mídia(s)');
+        end(true, msg, redraw);
       }
+      if(onTvLocal){complete(different);return;}
       if(!different&&!queue.length){complete(false);return;}
       var pending=0,cursor=0,failed=0,committing=false;
       function pump(){
@@ -468,7 +516,13 @@ window.StandbyMgr = (function () {
     return true;
   }
 
-  loadFromDB(function () { sync(false); });
+  if (isLocalTvUrl(serverUrl)) {
+    ensureTvService(function () {
+      setTimeout(function () { loadFromDB(function () { sync(true); }); }, 700);
+    });
+  } else {
+    loadFromDB(function () { sync(false); });
+  }
 
   return {
     onChange: function (fn) { listeners.push(fn); },
@@ -479,8 +533,51 @@ window.StandbyMgr = (function () {
     galleryGeneration:function(){return galleryGeneration;},
     sync: sync,
     isOnline: function () { return online; },
+    isOnTvService: function () { return isLocalTvUrl(serverUrl); },
+    ensureTvService: ensureTvService,
     serverUrl: function () { return serverUrl; },
     setServer: setServer,
+    bridgeStatus: function () { return bridgeInfo; },
+    setBridgeStatus: function (bs) { if (bs && typeof bs === 'object') { bridgeInfo = bs; notify(); } },
+    openBridge: function (rotate, done) {
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/bridge/open', true);
+        x.timeout = 12000;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          if (r && r.bridge) { bridgeInfo = r.bridge; notify(); }
+          if (done) done(!!(r && r.ok), (r && r.bridge) || bridgeInfo);
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false, bridgeInfo); } };
+        x.send(JSON.stringify({ rotate: !!rotate }));
+      } catch (e) { if (done) done(false, bridgeInfo); }
+    },
+    closeBridge: function (done) {
+      try {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', serverUrl + '/api/bridge/close', true);
+        x.timeout = 5000;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          bridgeInfo = (r && r.bridge) || { active: false, connected: false, peerConnected: false, qrUrl: '', expiresInSec: 0 };
+          notify();
+          if (done) done(true, bridgeInfo);
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false, bridgeInfo); } };
+        x.send('{}');
+      } catch (e) { if (done) done(false, bridgeInfo); }
+    },
     photos: activeMedia,
     uploadedCount: function () { return items.length; },
     homeMode: function () { return prefs.homeMode; },
@@ -561,21 +658,35 @@ window.StandbyMgr = (function () {
     spotifyTvAudio: function () { return true; },
     setSpotifyTvAudio: function () { prefs.spotifyTvAudio = true; savePrefs(); },
     spotifyAudioUrl: function () { return serverUrl + '/api/spotify/audio.wav?t=' + Date.now(); },
+    spotifyEventsUrl: function () { return serverUrl + '/api/spotify/events'; },
+    spotifyStreamUrl: function (seq) { return serverUrl + '/api/spotify/stream/' + seq + '.ogg'; },
+    sendSpotifyPlayerEvent: function (ev) {
+      try {
+        var x = new XMLHttpRequest();
+        x.open('POST', serverUrl + '/api/spotify/player-event', true);
+        x.timeout = 4000;
+        x.setRequestHeader('Content-Type', 'application/json');
+        x.setRequestHeader('X-FMTV-Client', '1');
+        x.send(JSON.stringify(ev || {}));
+      } catch (e) {}
+    },
     setSpeakerPower: function (on, done) {
       try {
         var x = new XMLHttpRequest(), over = false;
         x.open('POST', serverUrl + '/api/spotify/speaker-power', true);
-        x.timeout = 6000;
+        x.timeout = 18000;
         x.setRequestHeader('Content-Type', 'application/json');
         x.setRequestHeader('X-FMTV-Client', '1');
         x.onreadystatechange = function () {
           if (x.readyState !== 4 || over) return;
           over = true;
-          if (done) done(x.status === 200);
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          if (done) done(x.status === 200 && (!r || r.ok !== false), r);
         };
-        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false); } };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(false, null); } };
         x.send(JSON.stringify({ on: !!on }));
-      } catch (e) { if (done) done(false); }
+      } catch (e) { if (done) done(false, null); }
     },
     getSpotifyState: function (done) {
       httpJson(serverUrl + '/api/spotify/state', function (err, data) {

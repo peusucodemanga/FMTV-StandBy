@@ -1139,6 +1139,165 @@
   // MARK: - Pure Speaker Mode (Key 0 — Toggle TV Samsung speaker ON/OFF with 3-second banner)
   var speakerOn = false, spotAudioOn = false, speakerToastTimer = 0, speakerRetryTimer = 0;
   var musicBusy=false, musicProbe=false, musicEpoch=0, powerCountdown=0, powerDeadline=0;
+  var tvEventSrc = null, tvEventRetry = 0, spotCurrentSeq = 0, spotLastReportAt = 0;
+
+  function showSpeakerToast(text, isOn, durationMs) {
+    var box = $('speakerToast'), txt = $('speakerToastTxt');
+    if (!box || !txt) return;
+    txt.textContent = text;
+    setClass(box, 'on', !!isOn);
+    setClass(box, 'show', true);
+    clearTimeout(speakerToastTimer);
+    speakerToastTimer = setTimeout(function () {
+      setClass(box, 'show', false);
+    }, durationMs || 3000);
+  }
+
+  function handleOnTvSpotifyEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'manifest_changed') {
+      if (window.StandbyMgr) window.StandbyMgr.sync(true);
+      return;
+    }
+    if (ev.type === 'trigger_standby') {
+      if (!document.hidden) startStandbyNow();
+      return;
+    }
+    if (ev.type === 'bridge_status' && ev.bridge) {
+      if (window.StandbyMgr) window.StandbyMgr.setBridgeStatus(ev.bridge);
+      return;
+    }
+    if (ev.type === 'hello') {
+      if (ev.bridge && window.StandbyMgr) window.StandbyMgr.setBridgeStatus(ev.bridge);
+      if (ev.state && ev.state.speakerOn) speakerOn = true;
+      return;
+    }
+    if (ev.type === 'pair' && ev.pairCode) {
+      showSpeakerToast('Spotify: acesse spotify.com/pair · Código ' + ev.pairCode, true, 15000);
+      return;
+    }
+    if (ev.type === 'paired') {
+      showSpeakerToast('Spotify conectado! Caixinha pronta.', true, 4000);
+      return;
+    }
+    var a = $('spotAudio');
+    if (!a || !window.StandbyMgr) return;
+    if (ev.type === 'load' && ev.seq) {
+      if (!speakerOn) speakerOn = true;
+      idleAt = Date.now(); powerOffSent = false; cancelPowerAlert();
+      if (ecoOn) exitEcoMode();
+      spotCurrentSeq = ev.seq;
+      var mySeq = ev.seq;
+      var seekSec = Math.max(0, (Number(ev.positionMs) || 0) / 1000);
+      var wantPaused = !!ev.paused;
+      spotLastReportAt = 0;
+      try {
+        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = null;
+        a.pause();
+        a.volume = typeof ev.volume === 'number' ? Math.max(0, Math.min(1, ev.volume)) : 1.0;
+        a.src = window.StandbyMgr.spotifyStreamUrl(mySeq);
+        a.onloadedmetadata = function () {
+          if (spotCurrentSeq !== mySeq) return;
+          if (seekSec > 0.5) {
+            try { a.currentTime = seekSec; } catch (e) {}
+          }
+          if (!wantPaused && !document.hidden) {
+            var p2 = a.play();
+            if (p2 && p2.catch) p2.catch(function () {});
+          }
+        };
+        a.onplaying = function () {
+          if (spotCurrentSeq !== mySeq) return;
+          spotAudioOn = true; musicBusy = true;
+          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'playing', positionMs: Math.round((a.currentTime || 0) * 1000) });
+        };
+        a.onpause = function () {
+          if (spotCurrentSeq !== mySeq) return;
+          spotAudioOn = false;
+        };
+        a.ontimeupdate = function () {
+          if (spotCurrentSeq !== mySeq || a.paused) return;
+          var now = Date.now();
+          if (now - spotLastReportAt >= 2500) {
+            spotLastReportAt = now;
+            window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'timeupdate', positionMs: Math.round((a.currentTime || 0) * 1000) });
+          }
+        };
+        a.onended = function () {
+          if (spotCurrentSeq !== mySeq) return;
+          spotAudioOn = false;
+          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'ended' });
+        };
+        a.onerror = function () {
+          if (spotCurrentSeq !== mySeq) return;
+          spotAudioOn = false;
+          window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'error' });
+        };
+        a.load();
+        if (!wantPaused && !document.hidden) {
+          var pr = a.play();
+          if (pr && pr.catch) pr.catch(function () {});
+        }
+      } catch (e) {}
+      return;
+    }
+    if (ev.type === 'pause') {
+      try { a.pause(); } catch (e) {}
+      spotAudioOn = false; musicBusy = false;
+      return;
+    }
+    if (ev.type === 'resume') {
+      if (!document.hidden && a.src) {
+        try { var pr2 = a.play(); if (pr2 && pr2.catch) pr2.catch(function () {}); } catch (e) {}
+      }
+      return;
+    }
+    if (ev.type === 'seek' && typeof ev.positionMs === 'number') {
+      try { if (a.src) a.currentTime = Math.max(0, ev.positionMs / 1000); } catch (e) {}
+      return;
+    }
+    if (ev.type === 'volume' && typeof ev.volume === 'number') {
+      try { a.volume = Math.max(0, Math.min(1, ev.volume)); } catch (e) {}
+      return;
+    }
+    if (ev.type === 'stop') {
+      spotCurrentSeq = 0;
+      musicBusy = false;
+      stopSpotAudio();
+    }
+  }
+
+  function disconnectTvEvents() {
+    clearTimeout(tvEventRetry);
+    tvEventRetry = 0;
+    if (tvEventSrc) {
+      try { tvEventSrc.close(); } catch (e) {}
+      tvEventSrc = null;
+    }
+  }
+
+  function connectTvEvents() {
+    if (!window.StandbyMgr || !window.StandbyMgr.isOnTvService() || !window.EventSource || document.hidden) return;
+    if (tvEventSrc && tvEventSrc.readyState !== 2) return;
+    disconnectTvEvents();
+    try {
+      var es = new window.EventSource(window.StandbyMgr.spotifyEventsUrl());
+      tvEventSrc = es;
+      es.onmessage = function (m) {
+        if (!m || !m.data) return;
+        try { handleOnTvSpotifyEvent(JSON.parse(m.data)); } catch (e) {}
+      };
+      es.onerror = function () {
+        disconnectTvEvents();
+        if (!document.hidden && window.StandbyMgr && window.StandbyMgr.isOnTvService()) {
+          tvEventRetry = setTimeout(connectTvEvents, 3500);
+        }
+      };
+    } catch (e) {
+      tvEventRetry = setTimeout(connectTvEvents, 4000);
+    }
+  }
+
   function cancelPowerAlert(){
     clearInterval(powerCountdown);powerCountdown=0;powerDeadline=0;
     if($('offWarning'))$('offWarning').hidden=true;
@@ -1150,13 +1309,13 @@
       if(epoch!==musicEpoch)return;
       musicProbe=false;
       if(!speakerOn || document.hidden)return;
-      // The capture stream carries silence too. Only the player knows a real pause.
       var busy=info && typeof info.playing==='boolean' ? info.playing : spotAudioOn || musicBusy;
       if(busy || musicBusy!==busy){
         idleAt=Date.now();powerOffSent=false;cancelPowerAlert();
         if(ecoOn)exitEcoMode();
       }
-      if(busy && !spotAudioOn) startSpotAudio();
+      if(!window.StandbyMgr.isOnTvService() && busy && !spotAudioOn) startSpotAudio();
+      if(window.StandbyMgr.isOnTvService() && !tvEventSrc) connectTvEvents();
       musicBusy=busy;
       if(force && info && info.playing===false && !busy) force();
     });
@@ -1197,19 +1356,11 @@
     } catch (e) {}
   }
 
-  function showSpeakerToast(text, isOn) {
-    var box = $('speakerToast'), txt = $('speakerToastTxt');
-    if (!box || !txt) return;
-    txt.textContent = text;
-    setClass(box, 'on', !!isOn);
-    setClass(box, 'show', true);
-    clearTimeout(speakerToastTimer);
-    speakerToastTimer = setTimeout(function () {
-      setClass(box, 'show', false);
-    }, 3000);
-  }
-
   function startSpotAudio() {
+    if (window.StandbyMgr && window.StandbyMgr.isOnTvService()) {
+      connectTvEvents();
+      return;
+    }
     clearTimeout(speakerRetryTimer);
     speakerRetryTimer = 0;
     var a = $('spotAudio');
@@ -1241,7 +1392,7 @@
     var a = $('spotAudio');
     if (a) {
       try {
-        a.onplaying = a.onpause = a.onerror = a.onended = null;
+        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = null;
         a.pause();
         a.removeAttribute('src');
         a.load();
@@ -1259,15 +1410,24 @@
       closeNativeSpotifyOnTv();
       showSpeakerToast('Caixinha ligada!', true);
       var epoch=musicEpoch;
-      window.StandbyMgr.setSpeakerPower(true, function(ok) {
+      var onTv = window.StandbyMgr.isOnTvService();
+      if (onTv) {
+        window.StandbyMgr.ensureTvService();
+        connectTvEvents();
+      }
+      window.StandbyMgr.setSpeakerPower(true, function(ok, data) {
         if(epoch!==musicEpoch || !speakerOn)return;
         if(!ok){
           speakerOn=false;musicBusy=false;stopSpotAudio();
-          showSpeakerToast('Caixinha indisponível · verifique o PC',false);return;
+          showSpeakerToast(onTv ? 'Caixinha indisponível · tente novamente' : 'Caixinha indisponível · verifique o PC',false);return;
+        }
+        if (data && data.needsPair && data.pairCode) {
+          showSpeakerToast('Spotify: acesse spotify.com/pair · Código ' + data.pairCode, true, 15000);
         }
         if(!document.hidden){startSpotAudio();refreshPlayback();}
       });
     } else {
+      spotCurrentSeq = 0;
       stopSpotAudio();
       showSpeakerToast('Caixinha desligada!', false);
       window.StandbyMgr.setSpeakerPower(false);
@@ -1578,19 +1738,58 @@
   function renderStandbyQR() {
     if (!window.StandbyMgr) return;
     var SM = window.StandbyMgr;
-    var url = SM.serverUrl();
-    $('qrUrl').textContent = url;
-    if (window.QRCodeCanvas && $('qrCanvas')) {
-      try { window.QRCodeCanvas.draw($('qrCanvas'), url + '/', 280); } catch (e) {}
-    }
+    var onTv = SM.isOnTvService();
+    var br = SM.bridgeStatus ? SM.bridgeStatus() : { active: false };
     var list = SM.photos();
     var stEl = $('qrStatus');
-    if (SM.isOnline()) {
-      stEl.textContent=SM.syncStatus() || ('● Conectado ao PC · '+list.length+' mídia(s) disponível(is)');
-      setClass(stEl, 'online', true);
+    var syncBtn = $('qrSyncBtn');
+    var editBtn = $('qrEditBtn');
+
+    if (onTv) {
+      if (syncBtn) syncBtn.textContent = '↻ Nova chave QR';
+      if (editBtn) editBtn.textContent = br.active ? '🔒 Encerrar acesso' : '🔓 Abrir acesso QR';
+      if (br.active && br.qrUrl) {
+        // NEVER print the secret #k= encryption key in readable text across the room!
+        $('qrUrl').textContent = 'Painel seguro no celular · AES-256 (' + Math.max(1, Math.ceil((br.expiresInSec || 900) / 60)) + ' min)';
+        if (window.QRCodeCanvas && $('qrCanvas')) {
+          try { window.QRCodeCanvas.draw($('qrCanvas'), br.qrUrl, 280); } catch (e) {}
+        }
+        if (br.peerConnected) {
+          stEl.textContent = '🔒 Celular conectado (criptografia ativa) · ' + list.length + (list.length === 1 ? ' mídia na TV' : ' mídias na TV');
+          setClass(stEl, 'online', true);
+        } else if (br.connected) {
+          stEl.textContent = '🔒 Pronto para escanear (100% na TV, sem PC) · ' + list.length + (list.length === 1 ? ' mídia na TV' : ' mídias na TV');
+          setClass(stEl, 'online', true);
+        } else {
+          stEl.textContent = '○ Conectando sessão criptografada…';
+          setClass(stEl, 'online', false);
+        }
+      } else {
+        $('qrUrl').textContent = SM.isOnline() ? 'Acesso pelo celular fechado (clique em Abrir acesso QR)' : 'Iniciando serviço interno da TV…';
+        if ($('qrCanvas')) {
+          var ctx = $('qrCanvas').getContext('2d');
+          if (ctx) { ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 280, 280); }
+        }
+        stEl.textContent = SM.isOnline()
+          ? ('🔒 Acesso pelo celular encerrado · ' + list.length + (list.length === 1 ? ' mídia salva na TV' : ' mídias salvas na TV'))
+          : '○ Iniciando serviço interno da TV…';
+        setClass(stEl, 'online', false);
+      }
     } else {
-      stEl.textContent = '○ Servidor do PC offline  ·  ' + list.length + (list.length === 1 ? ' mídia salva na TV' : ' mídias salvas na TV');
-      setClass(stEl, 'online', false);
+      if (syncBtn) syncBtn.textContent = '↻ Sincronizar';
+      if (editBtn) editBtn.textContent = '✎ Alterar IP';
+      var url = SM.serverUrl();
+      $('qrUrl').textContent = url;
+      if (window.QRCodeCanvas && $('qrCanvas')) {
+        try { window.QRCodeCanvas.draw($('qrCanvas'), url + '/', 280); } catch (e) {}
+      }
+      if (SM.isOnline()) {
+        stEl.textContent=SM.syncStatus() || ('● Conectado ao PC · '+list.length+' mídia(s) disponível(is)');
+        setClass(stEl, 'online', true);
+      } else {
+        stEl.textContent = '○ Servidor do PC offline  ·  ' + list.length + (list.length === 1 ? ' mídia salva na TV' : ' mídias salvas na TV');
+        setClass(stEl, 'online', false);
+      }
     }
     var thumbs = $('qrThumbs');
     thumbs.innerHTML = '';
@@ -1620,6 +1819,11 @@
     setClass($('standbyqr'), 'shown', true);
     renderStandbyQR();
     if (window.StandbyMgr) {
+      if (window.StandbyMgr.isOnTvService()) {
+        window.StandbyMgr.ensureTvService();
+        connectTvEvents();
+        window.StandbyMgr.openBridge(false, function () { if (standbyOpen) renderStandbyQR(); });
+      }
       window.StandbyMgr.sync(true);
       clearInterval(standbyPoll);
       standbyPoll = setInterval(function () {
@@ -1675,9 +1879,34 @@
   function actStandbyQR() {
     if (standbyEditing) { saveStandbyServerEdit(); return; }
     if (standbyBtn === 0) { startStandbyNow(); return; }
+    var SM = window.StandbyMgr;
+    if (SM && SM.isOnTvService()) {
+      if (standbyBtn === 1) {
+        toast('Gerando nova chave criptografada…');
+        SM.openBridge(true, function (ok) {
+          renderStandbyQR();
+          toast(ok ? 'Nova chave QR pronta! Sessão anterior invalidada.' : 'Não foi possível gerar nova chave.');
+        });
+        return;
+      }
+      var br = SM.bridgeStatus ? SM.bridgeStatus() : { active: false };
+      if (br.active) {
+        SM.closeBridge(function () {
+          renderStandbyQR();
+          toast('Acesso pelo celular encerrado com segurança.');
+        });
+      } else {
+        toast('Abrindo sessão criptografada…');
+        SM.openBridge(true, function (ok) {
+          renderStandbyQR();
+          toast(ok ? 'QR Code seguro pronto!' : 'Falha ao abrir sessão.');
+        });
+      }
+      return;
+    }
     if (standbyBtn === 1) {
       toast('Sincronizando mídias…');
-      if(window.StandbyMgr)window.StandbyMgr.sync(true,function(ok,detail){
+      if(SM)SM.sync(true,function(ok,detail){
         renderStandbyQR();
         toast(detail || (ok?'Galeria sincronizada com o PC':'Falha ao sincronizar · galeria anterior mantida'));
       });
@@ -3998,13 +4227,19 @@
     if(document.hidden){
       cancelPowerAlert();musicEpoch++;musicProbe=false;
       clearTimeout(shelfPending);shelfPending=0;clearTimeout(bgTimer);stopMeasure();
+      disconnectTvEvents();
       stopSpotAudio();bgImg=null;bgUrl=null;
     }
     hideSaver();
     hideAmbient();
     exitEcoMode(); updateFPS(); if(document.hidden){layoutCards();dismissChoice();stopHomeBg();stopHomeSecTicker();if(spotAudioOn)stopSpotAudio();checkSelfHomeReturn();return;}
     clearSelfHomeGuards(); allowOldHub = false; if(TV.returnHome)TV.returnHome(Prefs.homeReturns());
-    shelfContext=null; idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker(); if(speakerOn && !spotAudioOn)startSpotAudio(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
+    shelfContext=null; idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker();
+    if (window.StandbyMgr && window.StandbyMgr.isOnTvService()) {
+      window.StandbyMgr.ensureTvService();
+      connectTvEvents();
+    }
+    if(speakerOn && !spotAudioOn)startSpotAudio(); if(window.StandbyMgr)window.StandbyMgr.sync(false);
     TV.noteChannel();   // back from the viewer: the antenna channel it played, for Live TV
     if (TV.name === 'tizen') { renderClock(); checkNight(); applyDim(); }   // what resting() left as it was
     if (!apps.length || Date.now() - lastAppsLoadAt > 300000) { lastAppsLoadAt = Date.now(); loadApps(function () { renderShelf(); renderDrawer(); updateFocus(); if (homeShowsPicks()) Data.refresh(); }); } else { updateFocus(); if (homeShowsPicks()) Data.refresh(); }
@@ -4035,6 +4270,9 @@
     window.StandbyMgr.onTvPrefsRestored(function () {
       try { location.reload(); } catch (e) {}
     });
+    if (window.StandbyMgr.isOnTvService()) {
+      setTimeout(connectTvEvents, 1100);
+    }
     setInterval(function () {
       if (!document.hidden && !standbyOpen && !ecoOn) window.StandbyMgr.sync(false);
     }, 30000);
