@@ -1267,7 +1267,7 @@
     powerWait = true; $('tvOffBtn').disabled = true;
     const msg = $('tvOffMessage'); msg.hidden = false; msg.textContent = 'Enviando comando de desligar…';
     try {
-      const r = await rpc('tv_power_off', { confirmed: true }, 10000);
+      const r = await rpc('tv_power_off', { confirmed: true }, 18000);
       msg.textContent = r && r.ok ? 'Comando enviado à TV!' : ((r && r.message) || 'Não foi possível desligar.');
     } catch (e) { msg.textContent = e.message; }
     finally { setTimeout(() => { powerWait = false; $('tvOffBtn').disabled = false; }, 12000); }
