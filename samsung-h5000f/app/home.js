@@ -1713,16 +1713,6 @@
         step: function (d) { SM.setSaverBrightness(stepList([-80, -70, -60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100], SM.saverBrightness(), d)); }},
       {label: 'Economia de energia após', value: standbyIdleLabel(SM.ecoMin()),
         step: function (d) { SM.setEcoMin(stepList([5, 10, 15, 30, 0], SM.ecoMin(), d)); }},
-      {label: 'Desligar TV após', value: standbyIdleLabel(SM.powerOffMin()),
-        step: function (d) { SM.setPowerOffMin(stepList([15, 20, 30, 60, 120, 0], SM.powerOffMin(), d)); }},
-      {label: 'Parear auto-desligar TV', value: SM.isTvPaired() ? 'Pareada ✓' : 'Parear ›', okOnly: true,
-        step: function () {
-          toast('Aceite "Permitir" no aviso da Samsung na tela…');
-          SM.pairTv(function (ok, err) {
-            if (st.zone === Z.SETTINGS) renderSettings();
-            toast(ok ? 'TV pareada! Auto-desligar pronto.' : ('Falha ao parear: ' + (err || 'tente novamente')));
-          });
-        }},
       {label: 'Testar Standby agora', value: '▶', okOnly: true,
         step: function () { startStandbyNow(); }}
     ];
@@ -4340,7 +4330,7 @@
   setInterval(function () {
     if(document.hidden || resting())return;
     if(speakerOn)refreshPlayback();
-    var pOffLimit=window.StandbyMgr ? window.StandbyMgr.powerOffMs():0;
+    var pOffLimit=(window.StandbyMgr && !window.StandbyMgr.isOnTvService()) ? window.StandbyMgr.powerOffMs():0;
     if(pOffLimit>0 && !powerOffSent && !musicBusy && Date.now()-idleAt>=pOffLimit-30000)powerAlert();
     if (ecoOn) return;
     checkNight();

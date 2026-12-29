@@ -8,7 +8,7 @@ E aí! Fiz esse repositório usando o [Free My TV](https://github.com/simbasjung
 - **Stand-by:** mostra suas mídias com atalhos no controle (`↑` / `↓` troca a imagem e `←` / `→` muda o brilho, escurecendo primeiro só o fundo até 10% e só depois o relógio).
 - **Relógios:** o da tela inicial e o do stand-by podem ser personalizados separados (fonte, negrito, tamanho, posição, cor, contorno, sombra e fundo).
 - **Caixinha Spotify (botão `0`):** liga ou desliga a TV como caixa de som no Spotify Connect **100% dentro da TV (sem precisar de PC)**, sem abrir o app nativo do Spotify e mandando o áudio direto pros alto-falantes da TV.
-- **Extras:** economia de energia, auto-desligar, atalhos nos números `1` a `9` ligados aos apps favoritos e uns ajustes pra deixar a TV mais leve.
+- **Extras:** economia de energia, atalhos nos números `1` a `9` ligados aos apps favoritos e uns ajustes pra deixar a TV mais leve.
 
 ## Como instalar na sua TV Samsung
 
@@ -29,7 +29,7 @@ Pra enviar fotos, vídeos e mexer nos relógios pelo celular:
 - **Fotos, GIFs e vídeos:** envia pelo botão do topo sem perder qualidade. Na galeria, dá pra clicar na estrela (`★`) pra fixar uma mídia na tela inicial ou deixar passando todas.
 - **Wallpaper da tela inicial:** escolhe slideshow ou mídia fixa, ajuste na tela, escurecer/clarear e desfoque, vendo a prévia ali mesmo.
 - **Relógios (Home e Stand-by):** muda fonte, tamanho, cor, contorno, sombra, posição e estilo de fundo com prévia ao vivo.
-- **Stand-by e energia:** ajusta o tempo pra entrar em stand-by, brilho, economia de energia, desligamento automático e tem botão pra testar o stand-by ou desligar a TV na hora.
+- **Stand-by e energia:** ajusta o tempo pra entrar em stand-by, brilho, economia de energia e tem botão pra testar o stand-by na hora.
 - **Caixinha Spotify (botão `0`):** vem com o nome padrão **Minha TV** (dá pra renomear no painel). Na primeira vez que você ligar, ela gera um código em `spotify.com/pair` pra vincular a sua conta — depois disso, o som sai direto na TV sem PC e sem abrir o app oficial do Spotify.
 
 ### Privacidade e uso em várias TVs

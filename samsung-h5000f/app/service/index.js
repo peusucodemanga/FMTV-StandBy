@@ -286,13 +286,16 @@ function localHttpJson(method, host, port, reqPath, timeoutMs) {
   });
 }
 
+var lastRemoteDiag = [];
+
 function samsungLocalRemote(host, token, keyCode, timeoutMs) {
   // ONLY allows loopback or self LAN IP — Samsung local remote API uses self-signed cert on 8002
   return new Promise(function (resolve) {
     var nameB64 = Buffer.from('Free My TV').toString('base64');
-    var wsPath = '/api/v2/channels/samsung.remote.control?name=' + encodeURIComponent(nameB64);
+    var wsPath = '/api/v2/channels/samsung.remote.control?name=' + nameB64;
     if (token) wsPath += '&token=' + encodeURIComponent(token);
 
+    var diag = { host: host, hasToken: !!token, key: keyCode || '', status: '', events: [], err: '', at: Date.now() };
     var sock = tls.connect({ host: host, port: 8002, rejectUnauthorized: false, family: 4 });
     var done = false;
     var hs = false;
@@ -304,6 +307,10 @@ function samsungLocalRemote(host, token, keyCode, timeoutMs) {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      diag.err = res.error || '';
+      diag.ok = !!res.ok;
+      lastRemoteDiag.push(diag);
+      if (lastRemoteDiag.length > 10) lastRemoteDiag.shift();
       try { sock.destroy(); } catch (e) {}
       resolve(res);
     }
@@ -332,7 +339,8 @@ function samsungLocalRemote(host, token, keyCode, timeoutMs) {
       if (!hs) {
         var sep = buf.indexOf('\r\n\r\n');
         if (sep < 0) return;
-        if (buf.slice(0, sep).toString('ascii').indexOf('101 ') < 0) return finish({ ok: false, error: 'ws rejected' });
+        diag.status = buf.slice(0, sep).toString('ascii').split('\r\n')[0];
+        if (diag.status.indexOf('101 ') < 0) return finish({ ok: false, error: 'ws rejected' });
         hs = true;
         buf = buf.slice(sep + 4);
       }
@@ -350,6 +358,7 @@ function samsungLocalRemote(host, token, keyCode, timeoutMs) {
         if (op !== 0x1) continue;
         try {
           var m = JSON.parse(rawPl.toString('utf8'));
+          if (m && m.event) diag.events.push(m.event);
           if (m.event === 'ms.channel.connect') {
             var newTok = (m.data && m.data.token) ? String(m.data.token) : (token || '');
             if (keyCode) {
@@ -595,24 +604,37 @@ function startService() {
   function doPairTv() {
     var sec = loadSecrets();
     var lan = detectSelfLanIp();
-    var hosts = sec.tvHost ? [sec.tvHost] : ['127.0.0.1'];
-    if (hosts.indexOf('127.0.0.1') < 0) hosts.push('127.0.0.1');
-    if (lan && lan !== '127.0.0.1' && hosts.indexOf(lan) < 0) hosts.push(lan);
+    // Prefer TV's real wlan0 LAN IP first (Samsung 8002 binds remote control auth cleanly to LAN interface!)
+    var hosts = [];
+    if (lan && lan !== '127.0.0.1') hosts.push(lan);
+    hosts.push('127.0.0.1');
 
     function tryHost(idx, lastErr) {
       if (idx >= hosts.length) return Promise.resolve({ ok: false, error: lastErr || 'Falha ao parear' });
       var h = hosts[idx];
-      return samsungLocalRemote(h, sec.tvToken || '', null, 24000).then(function (r) {
-        if (r.ok && r.token) {
-          sec.tvToken = r.token;
+      // First try existing token quickly (3.5s); if not accepted, request fresh pair without stale token!
+      var firstTry = sec.tvToken
+        ? samsungLocalRemote(h, sec.tvToken, null, 3500)
+        : Promise.resolve({ ok: false, error: 'no_token' });
+      return firstTry.then(function (r0) {
+        if (r0.ok && r0.token) {
+          sec.tvToken = r0.token;
           sec.tvHost = h;
           saveSecrets(sec);
           return { ok: true, tvPaired: true, host: h };
         }
-        if (r.error === 'unauthorized' || r.error === 'timeout') {
-          return { ok: false, error: r.error === 'unauthorized' ? 'Recusado na TV' : 'Tempo esgotado aguardando Permitir na TV' };
-        }
-        return tryHost(idx + 1, r.error);
+        return samsungLocalRemote(h, '', null, 20000).then(function (r) {
+          if (r.ok && r.token) {
+            sec.tvToken = r.token;
+            sec.tvHost = h;
+            saveSecrets(sec);
+            return { ok: true, tvPaired: true, host: h };
+          }
+          if (r.error === 'unauthorized') {
+            return { ok: false, error: 'Recusado na TV' };
+          }
+          return tryHost(idx + 1, r.error);
+        });
       });
     }
     return tryHost(0, '');
@@ -630,7 +652,7 @@ function startService() {
       return Promise.resolve({ ok: false, message: 'Spotify em reprodução.' });
     }
     var lan = detectSelfLanIp();
-    var primary = sec.tvHost || '127.0.0.1';
+    var primary = sec.tvHost || (lan && lan !== '127.0.0.1' ? lan : '127.0.0.1');
     var alt = primary === '127.0.0.1' ? lan : '127.0.0.1';
     var checkHost = primary;
 
@@ -643,7 +665,7 @@ function startService() {
         return { ok: false, message: 'A TV já está desligada ou não respondeu.' };
       }
       lastPowerAt = Date.now();
-      var waitMs = manual ? 12000 : 7000;
+      var waitMs = manual ? 9000 : 7000;
       return samsungLocalRemote(checkHost, sec.tvToken, 'KEY_POWER', waitMs).then(function (res) {
         if (res.ok) {
           if ((res.token && res.token !== sec.tvToken) || sec.tvHost !== checkHost) {
@@ -653,20 +675,19 @@ function startService() {
           }
           return { ok: true };
         }
-        // Retry on alternate local host if it was a connection/handshake error
-        if (alt && alt !== checkHost && res.error !== 'unauthorized' && res.error !== 'timeout') {
-          return samsungLocalRemote(alt, sec.tvToken, 'KEY_POWER', waitMs).then(function (res2) {
+        if (alt && alt !== checkHost && res.error !== 'unauthorized') {
+          return samsungLocalRemote(alt, sec.tvToken, 'KEY_POWER', 6000).then(function (res2) {
             if (res2.ok) {
               sec.tvToken = res2.token || sec.tvToken;
               sec.tvHost = alt;
               saveSecrets(sec);
               return { ok: true };
             }
-            return { ok: false, message: 'Falha ao enviar desligar (' + (res2.error || res.error) + '). Tente clicar em "Parear TV (1×)" abaixo.' };
+            return { ok: false, message: 'Falha ao enviar desligar (' + (res2.error || res.error) + '). Clique em "Parear TV (1×)" abaixo e aceite Permitir na TV.' };
           });
         }
         if (res.error === 'timeout' || res.error === 'unauthorized') {
-          return { ok: false, message: 'A TV pediu nova permissão local: clique em "Parear TV (1×)" abaixo e aceite "Permitir" na tela da TV.' };
+          return { ok: false, message: 'A TV pediu permissão local: clique em "Parear TV (1×)" abaixo e aceite "Permitir" na tela da TV.' };
         }
         return { ok: false, message: 'Falha ao enviar desligar (' + (res.error || 'erro') + ').' };
       });
@@ -844,11 +865,6 @@ function startService() {
     if (op === 'spotify_logout') {
       return speaker.logout().then(function () { return speaker.getState(); });
     }
-    if (op === 'tv_pair') return doPairTv();
-    if (op === 'tv_power_off') {
-      if (data.confirmed !== true) throw new Error('Confirmação obrigatória');
-      return doPowerOffTv(true);
-    }
     throw new Error('Operação não permitida');
   });
 
@@ -955,7 +971,7 @@ function startService() {
     // GET routes
     if (req.method === 'GET') {
       if (p === '/api/health') {
-        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.2', dataDir: dataDir });
+        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.4', dataDir: dataDir });
       }
       if (p === '/api/manifest') {
         return sendJson(req, res, 200, buildManifest());

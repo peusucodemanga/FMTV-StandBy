@@ -182,9 +182,7 @@
     <div class="actions">
       <button class="btn ok" id="testBtn" type="button">▶ Ativar Standby na TV</button>
       <button class="btn" id="refreshBtn" type="button">↻ Atualizar galeria</button>
-      <button class="btn" id="tvOffBtn" type="button" style="border-color:#d05253;color:#ffaca8;min-height:48px;grid-column:1/-1">⏻ Desligar TV</button>
     </div>
-    <p id="tvOffMessage" role="status" aria-live="polite" style="font-size:14px;line-height:1.5;margin:8px 0 0" hidden></p>
   </div>
 
   <div class="card">
@@ -450,19 +448,11 @@
       <select id="selEco"><option value="5">5 minutos sem uso</option><option value="10">10 minutos sem uso</option><option value="15">15 minutos sem uso</option><option value="30">30 minutos sem uso</option><option value="0">Desligado</option></select>
     </div>
     <div class="row">
-      <label for="selPowerOff">Desligar TV automaticamente após</label>
-      <select id="selPowerOff"><option value="15">15 minutos sem uso</option><option value="20">20 minutos sem uso (padrão)</option><option value="30">30 minutos sem uso</option><option value="60">1 hora sem uso</option><option value="120">2 horas sem uso</option><option value="0">Desligado</option></select>
-    </div>
-    <div class="row">
       <label for="selSaverBright">Brilho no Standby (← → no controle)</label>
       <select id="selSaverBright">
         <option value="100">Papel de parede 100% (Normal)</option><option value="90">90%</option><option value="80">80%</option><option value="70">70%</option><option value="60">60%</option><option value="50">50%</option><option value="40">40%</option><option value="30">30%</option><option value="20">20%</option>
         <option value="10">Papel de parede 10% (Relógio 100%)</option><option value="0">Fundo 10% · Relógio 90%</option><option value="-10">Fundo 10% · Relógio 80%</option><option value="-20">Fundo 10% · Relógio 70%</option><option value="-30">Fundo 10% · Relógio 60%</option><option value="-40">Fundo 10% · Relógio 50%</option><option value="-50">Fundo 10% · Relógio 40%</option><option value="-60">Fundo 10% · Relógio 30%</option><option value="-70">Fundo 10% · Relógio 20%</option><option value="-80">Fundo 10% · Relógio 10% (Mínimo)</option>
       </select>
-    </div>
-    <div class="row">
-      <label>Controle remoto e auto-desligar</label>
-      <button class="btn" id="pairTvBtn" type="button" style="padding:8px 12px;font-size:13px">Parear TV (1×)</button>
     </div>
   </div>
 
@@ -950,11 +940,7 @@
     $('selInterval').value = String(st.intervalSec || 15);
     $('selMediaDur').value = String(st.mediaDurationSec !== undefined ? st.mediaDurationSec : 180);
     $('selEco').value = String(st.ecoMin !== undefined ? st.ecoMin : 10);
-    $('selPowerOff').value = String(st.powerOffMin !== undefined ? st.powerOffMin : 20);
     $('selSaverBright').value = String(st.saverBrightness !== undefined ? st.saverBrightness : 100);
-    const pBtn = $('pairTvBtn');
-    pBtn.textContent = manifest.tvPaired ? '✓ TV Pareada (Reparear)' : 'Parear TV (1×)';
-    pBtn.className = manifest.tvPaired ? 'btn ok' : 'btn';
 
     $('selClock').value = String(st.showClock !== false);
     $('selClockStyle').value = st.clockStyle || 'glass';
@@ -1137,7 +1123,6 @@
       intervalSec: Number($('selInterval').value),
       mediaDurationSec: Number($('selMediaDur').value),
       ecoMin: Number($('selEco').value),
-      powerOffMin: Number($('selPowerOff').value),
       saverBrightness: Number($('selSaverBright').value),
       spotifyTvAudio: true,
       showClock: $('selClock').value === 'true',
@@ -1180,7 +1165,7 @@
 
   [
     'selHomeMode','selWpPin','selWpFit','selWpVeil','selWpBlur','selWpInterval',
-    'selMode','selFit','selIdle','selInterval','selMediaDur','selEco','selPowerOff','selSaverBright',
+    'selMode','selFit','selIdle','selInterval','selMediaDur','selEco','selSaverBright',
     'selClock','selClockStyle','selClockFont','selClockBold','selClockSize','selClockPos',
     'selClockStroke','selClockShadow','selClockOpacity','selClockSeconds','selClockDate','selClockDateSize','selClockDateWeight',
     'selHcFollow','selHcShow','selHcPos','selHcStyle','selHcFont','selHcBold','selHcSize',
@@ -1251,26 +1236,6 @@
     await rpc('clear_photos');
     await load();
     notify('Galeria limpa');
-  };
-  $('pairTvBtn').onclick = async () => {
-    notify('Olhe para a TV e clique em "Permitir" no aviso da Samsung…');
-    try {
-      const r = await rpc('tv_pair', {}, 28000);
-      if (r && r.ok) { await load(); notify('TV pareada!'); }
-      else notify('Falha ao parear: ' + ((r && r.error) || 'tente novamente'));
-    } catch (e) { notify(e.message); }
-  };
-  let powerWait = false;
-  $('tvOffBtn').onclick = async () => {
-    if (powerWait) return;
-    if (!confirm('Desligar a TV Samsung agora?')) return;
-    powerWait = true; $('tvOffBtn').disabled = true;
-    const msg = $('tvOffMessage'); msg.hidden = false; msg.textContent = 'Enviando comando de desligar…';
-    try {
-      const r = await rpc('tv_power_off', { confirmed: true }, 18000);
-      msg.textContent = r && r.ok ? 'Comando enviado à TV!' : ((r && r.message) || 'Não foi possível desligar.');
-    } catch (e) { msg.textContent = e.message; }
-    finally { setTimeout(() => { powerWait = false; $('tvOffBtn').disabled = false; }, 12000); }
   };
 
   // MARK: - Spotify Speaker controls (100% On-TV!)
