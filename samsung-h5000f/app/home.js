@@ -1092,14 +1092,17 @@
   }
 
   var homeBgTimer = 0, homeBgIdx = 0, homeBgFront = 0, homeBgRunning = false, homeBgSig = '';
-  var allowOldHub = false, launchedExternalAt = 0, selfHomeGuard1 = 0, selfHomeGuard2 = 0, selfHomeGuard3 = 0;
+  var allowOldHub = false, launchedExternalAt = 0, selfHomeGen = 0, selfHomeGuard1 = 0, selfHomeGuard2 = 0, selfHomeGuard3 = 0;
 
   // OS-Mode Home Lock:
-  // - Pressing Home anywhere (inside apps, HDMI/Live TV, Settings, OR inside Free My TV itself) ALWAYS stays in / returns to Free My TV.
+  // - Pressing Home anywhere (inside apps, HDMI/Live TV, Settings, OR inside Free My TV itself) returns to Free My TV.
+  // - Pressing physical remote buttons for external apps (Netflix, Prime Video, Globoplay, Settings, Source/HDMI, etc.)
+  //   MUST NEVER bounce back to Free My TV; instead we detect the external app and watch it for a future Home press.
   // - The ONLY way to open Samsung's old Hub is Configurações -> 1ª opção ("Abrir Hub antigo da Samsung"), which sets allowOldHub = true.
   function markExternalLaunch() { launchedExternalAt = Date.now(); }
 
   function clearSelfHomeGuards() {
+    selfHomeGen++;
     clearTimeout(selfHomeGuard1);
     clearTimeout(selfHomeGuard2);
     clearTimeout(selfHomeGuard3);
@@ -1123,17 +1126,47 @@
     if (!document.hidden || allowOldHub) return;
     if (!TV.canReturnHome || !Prefs.homeReturns()) return;
     if (TV.isWatching && TV.isWatching()) return;
-    if (Date.now() - launchedExternalAt < 4000) return;
+    if (Date.now() - launchedExternalAt < 12000) return;
     if (speakerOn) closeNativeSpotifyOnTv();
-    function snap() {
-      if (!document.hidden || allowOldHub) return;
-      if ((TV.isWatching && TV.isWatching()) || Date.now() - launchedExternalAt < 4000) return;
-      if (speakerOn) closeNativeSpotifyOnTv();
-      if (TV.comeBack) TV.comeBack();
+    var gen = selfHomeGen;
+    var homeHits = 0;
+
+    function finishAsExternal(watchId) {
+      clearSelfHomeGuards();
+      if (watchId && TV.watchApp) TV.watchApp(watchId);
     }
-    selfHomeGuard1 = setTimeout(snap, 160);
-    selfHomeGuard2 = setTimeout(snap, 460);
-    selfHomeGuard3 = setTimeout(snap, 980);
+
+    function probe(stepIdx) {
+      if (gen !== selfHomeGen || !document.hidden || allowOldHub) return;
+      if ((TV.isWatching && TV.isWatching()) || Date.now() - launchedExternalAt < 12000) return;
+      if (speakerOn) closeNativeSpotifyOnTv();
+      if (!TV.inspectForeground) return;
+      TV.inspectForeground({ ignoreSpotify: speakerOn }, function (info) {
+        if (gen !== selfHomeGen || !document.hidden || allowOldHub) return;
+        if ((TV.isWatching && TV.isWatching()) || Date.now() - launchedExternalAt < 12000) return;
+        if (!info) return;
+        // 1) External app launched via physical remote button (Netflix, Prime Video, Globoplay, Settings, Source, etc.):
+        //    stay out of the way and attach watchApp so pressing Home later still brings Free My TV back!
+        if (info.visibleAppId) { finishAsExternal(info.visibleAppId); return; }
+        if (info.newlyRunningId) { finishAsExternal(info.newlyRunningId); return; }
+        if (info.newExternalCtx) { finishAsExternal(info.newExternalCtx); return; }
+        // 2) Only pull back when Smart Hub itself is confirmed open.
+        //    If Smart Hub newly started, snap on the first clean check; if Smart Hub was already resident
+        //    in the background baseline, wait for 2 consecutive clean checks (>= 760 ms) so cold-booting
+        //    apps launched by hardware buttons always have time to appear before we assume Home was pressed.
+        if (info.homeUp === true) {
+          homeHits++;
+          if ((info.newHome && stepIdx >= 0) || homeHits >= 2) {
+            clearSelfHomeGuards();
+            if (TV.comeBack) TV.comeBack();
+          }
+        }
+      });
+    }
+
+    selfHomeGuard1 = setTimeout(function () { probe(0); }, 320);
+    selfHomeGuard2 = setTimeout(function () { probe(1); }, 760);
+    selfHomeGuard3 = setTimeout(function () { probe(2); }, 1350);
   }
 
   // MARK: - Pure Speaker Mode (Key 0 — Toggle TV Samsung speaker ON/OFF with 3-second banner)
@@ -3622,8 +3655,10 @@
 
   function smartHub() {
     lookingUp = '';
+    allowOldHub = true;
+    clearSelfHomeGuards();
     TV.smartHub(function (ok) {
-      if (!ok) toast(trf("Couldn't open {app}.", {app: I18N.name('Smart Hub')}));
+      if (!ok) { allowOldHub = false; toast(trf("Couldn't open {app}.", {app: I18N.name('Smart Hub')})); }
     });
   }
 
@@ -4174,6 +4209,7 @@
       st.shelf=Math.min(st.shelf,shelf.length);
       TV.inputs(function (list2) {
         inputs = list2;
+        if (TV.snapshotRunning) TV.snapshotRunning(true);
         if (done) done();
       });
     });
@@ -4241,7 +4277,7 @@
     hideSaver();
     hideAmbient();
     exitEcoMode(); updateFPS(); if(document.hidden){layoutCards();dismissChoice();stopHomeBg();stopHomeSecTicker();if(spotAudioOn)stopSpotAudio();checkSelfHomeReturn();return;}
-    clearSelfHomeGuards(); allowOldHub = false; if(TV.returnHome)TV.returnHome(Prefs.homeReturns());
+    clearSelfHomeGuards(); allowOldHub = false; if(TV.returnHome)TV.returnHome(Prefs.homeReturns()); if(TV.snapshotRunning)TV.snapshotRunning(true);
     shelfContext=null; idleAt = Date.now(); powerOffSent = false; setTVScreenSaver(false); updateHomeBg(false); startHomeSecTicker();
     if (window.StandbyMgr && window.StandbyMgr.isOnTvService()) {
       window.StandbyMgr.ensureTvService();

@@ -756,12 +756,32 @@ var TV = (function () {
     'org.tizen.globoplayapp': '3202007021424', '9Ur5IzDKqV.TizenYouTube': '111299001912', 'MCmYXNxgcu.DisneyPlus': '3201901017640',
     'rJeHak5zRg.Spotify': '3201606009684', 'GHI3a0zMSx.XboxGamePass': '3202203026799', 'IkWsFHtOY9.Stremio': '3202306031311',
     'OGLLvqej7u.CrunchyrollWebApp': '3202302030097', 'nbCEREFaoy.mercadoplay': '3202502038731', 'org.tizen.browser': '3202010022079', 'Jz7aUrV2Q4.Twitch': '3202203026841', '5b8c3eb16b.BeamCTVDev': '3202301029760',
+    'HEPsqFNie0.tvplusstandalone': '3201710015037',
     'DqEoaplKlw.bbchybrid': '3201601007670', 'OEvCiupaFR.ITVHub': '121299000089', 'OCaxbgg9v6.chfourctv': '111299002148'
   };
+  var HUB_TO_TIZEN = {};
+  var PROBE_HUB_IDS = [
+    '3201907018807', '3201910019365', '3202007021424', '3201901017640', '111299001912',
+    '3201807016597', '3202301029760', '3202306031311', '3202302030097', '3202203026841',
+    '3202502038731', '3202010022079', '3201606009684', '3201710015037', '11101200001'
+  ];
+  (function () {
+    var k, v;
+    for (k in HUB_IDS) {
+      if (!Object.prototype.hasOwnProperty.call(HUB_IDS, k)) continue;
+      v = HUB_IDS[k];
+      if (!HUB_TO_TIZEN[v]) HUB_TO_TIZEN[v] = k;
+      if (PROBE_HUB_IDS.indexOf(v) < 0) PROBE_HUB_IDS.push(v);
+    }
+  })();
+  var missingHubIds = {}, snapCtx = null, snapHubRun = null, lastSnapAt = 0;
 
   function stopWatch() {
     if (back.timer) clearInterval(back.timer);
+    if (back.confirmTimer) clearTimeout(back.confirmTimer);
     back.timer = null;
+    back.confirmTimer = 0;
+    back.handoff = false;
   }
 
   /** done(true | false) for the first of ids the server knows, done(null) if it knows none, done(undefined) if no answer. */
@@ -811,13 +831,175 @@ var TV = (function () {
    * list can't be read, only the server counts.
    */
   var HOME_VIEW = 'com.samsung.tv.homeupdateview';
+  var HOME_RE = /^com\.samsung\.tv\.(homeupdateview|home\.mainhub|home\.apps|coba\.newhome|csfs|firstscreen|smarthub)(\.|$)|^com\.samsung\.tv\.home$/i;
+  var IGNORE_BG_CTX = new RegExp(
+    '^(ise-|ug-|d75857a5-|adplatform\\.|unified-drm-|lib-|p2p-asm|mobilebff$|comss$|acm-watcher$|dmr_service_app$|aifw-|csapi-|capi-|ep-|test-|emergency-log-transmitter$|samsung-easy-support$|com\\.samsung\\.tizen\\.|com\\.samsung\\.calendar-account-manager|com\\.sausng\\.|org\\.volt\\.)' +
+    '|[Ss]ervice$|[Dd]aemon|Preview$|syspopup|[Hh]elper$|AdPlayer|AdSuite|[Kk]eyboard|\\.OTApp$' +
+    '|^com\\.samsung\\.tv\\.(?!store$|SmartThingsApp$|aria-video$|knox-browser-win365$|tvplus$|gaminghub$|epg|source|settings|bixby)' +
+    '|^org\\.tizen\\.(?!browser$|netflix|primevideo$|globoplay|menu$|tv-viewer$|hbbtv$)',
+    'i'
+  );
+
+  function isHomeAppId(id) {
+    return !!id && (id === HOME_VIEW || HOME_RE.test(id));
+  }
+
+  function isExternalAppCtx(id, opts) {
+    if (!id || id === self || id === 'FreeMyTVio.Service' || isHomeAppId(id)) return false;
+    if (opts && opts.excludeTizenId && id === opts.excludeTizenId) return false;
+    if (opts && opts.excludeHubId && (id === opts.excludeHubId || HUB_IDS[id] === opts.excludeHubId)) return false;
+    if (opts && opts.ignoreSpotify && (id === 'rJeHak5zRg.Spotify' || id === '3201606009684')) return false;
+    return !IGNORE_BG_CTX.test(id);
+  }
+
+  /** Captures running app contexts and Hub running states while Free My TV is visible. */
+  function snapshotRunning(force) {
+    if (!samsung || document.hidden) return;
+    var now = Date.now();
+    if (!force && now - lastSnapAt < 8000) return;
+    lastSnapAt = now;
+    try {
+      window.tizen.application.getAppsContext(function (contexts) {
+        if (document.hidden) return;
+        var map = {};
+        for (var i = 0; i < contexts.length; i++) {
+          if (contexts[i] && contexts[i].appId) map[contexts[i].appId] = true;
+        }
+        snapCtx = map;
+      }, function () {});
+    } catch (e) {}
+    var ids = [];
+    for (var i = 0; i < PROBE_HUB_IDS.length; i++) {
+      if (!missingHubIds[PROBE_HUB_IDS[i]]) ids.push(PROBE_HUB_IDS[i]);
+    }
+    if (!ids.length) return;
+    var runMap = {}, left = ids.length;
+    ids.forEach(function (hid) {
+      var x = new XMLHttpRequest(), over = false;
+      x.open('GET', 'http://127.0.0.1:8001/api/v2/applications/' + encodeURIComponent(hid), true);
+      x.timeout = 700;
+      function fin() {
+        if (over) return;
+        over = true;
+        if (--left === 0 && !document.hidden) snapHubRun = runMap;
+      }
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4 || over) return;
+        if (x.status === 404) { missingHubIds[hid] = true; }
+        else if (x.status === 200) {
+          try {
+            var r = JSON.parse(x.responseText);
+            if (r && r.running === true) runMap[hid] = true;
+          } catch (e) {}
+        }
+        fin();
+      };
+      x.ontimeout = x.onerror = fin;
+      try { x.send(); } catch (e) { fin(); }
+    });
+  }
+
+  /** Probes port 8001 in parallel for any external app that is visible or newly running. */
+  function probeHubApps(opts, done) {
+    opts = opts || {};
+    var exclude = opts.excludeHubId || '';
+    var ignoreSpotify = !!opts.ignoreSpotify;
+    var ids = [];
+    for (var i = 0; i < PROBE_HUB_IDS.length; i++) {
+      var hid = PROBE_HUB_IDS[i];
+      if (missingHubIds[hid] || hid === exclude) continue;
+      if (ignoreSpotify && hid === '3201606009684') continue;
+      ids.push(hid);
+    }
+    if (!samsung || !ids.length) { done({ visibleAppId: '', newlyRunningId: '' }); return; }
+    var left = ids.length, settled = false, newlyRunningHub = '';
+    function resolve(res) {
+      if (settled) return;
+      settled = true;
+      done(res);
+    }
+    ids.forEach(function (hid) {
+      var x = new XMLHttpRequest(), over = false;
+      x.open('GET', 'http://127.0.0.1:8001/api/v2/applications/' + encodeURIComponent(hid), true);
+      x.timeout = 550;
+      function fin() {
+        if (over) return;
+        over = true;
+        if (--left === 0 && !settled) {
+          resolve({
+            visibleAppId: '',
+            newlyRunningId: newlyRunningHub ? (HUB_TO_TIZEN[newlyRunningHub] || newlyRunningHub) : ''
+          });
+        }
+      }
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4 || over) return;
+        if (x.status === 404) { missingHubIds[hid] = true; fin(); return; }
+        if (x.status === 200) {
+          try {
+            var r = JSON.parse(x.responseText);
+            if (r && r.visible === true) {
+              over = true;
+              resolve({ visibleAppId: HUB_TO_TIZEN[hid] || hid, newlyRunningId: '' });
+              return;
+            }
+            if (r && r.running === true && snapHubRun && !snapHubRun[hid] && !newlyRunningHub) {
+              newlyRunningHub = hid;
+            }
+          } catch (e) {}
+        }
+        fin();
+      };
+      x.ontimeout = x.onerror = fin;
+      try { x.send(); } catch (e) { fin(); }
+    });
+  }
+
+  /** Inspects both port 8001 and Tizen app contexts to distinguish Smart Hub from external apps. */
+  function inspectForeground(opts, done) {
+    opts = opts || {};
+    var out = { visibleAppId: '', newlyRunningId: '', newExternalCtx: '', homeUp: null, newHome: false };
+    var pending = 2, sent = false;
+    function step() {
+      if (--pending === 0 && !sent) { sent = true; done(out); }
+    }
+    probeHubApps(opts, function (r) {
+      if (r) {
+        out.visibleAppId = r.visibleAppId || '';
+        out.newlyRunningId = r.newlyRunningId || '';
+      }
+      step();
+    });
+    try {
+      window.tizen.application.getAppsContext(function (contexts) {
+        var up = false, newH = false, newExt = '';
+        for (var i = 0; i < contexts.length; i++) {
+          var aid = contexts[i] && contexts[i].appId ? contexts[i].appId : '';
+          if (!aid) continue;
+          if (isHomeAppId(aid)) {
+            up = true;
+            if (snapCtx && !snapCtx[aid]) newH = true;
+          } else if (snapCtx && !snapCtx[aid] && !newExt && isExternalAppCtx(aid, opts)) {
+            newExt = aid;
+          }
+        }
+        out.homeUp = up;
+        out.newHome = newH;
+        out.newExternalCtx = newExt;
+        step();
+      }, function () { out.homeUp = null; step(); });
+    } catch (e) {
+      out.homeUp = null;
+      step();
+    }
+  }
 
   /** done(true | false) whether Smart Hub's view runs, done(null) if the list can't be read. */
   function homeUp(done) {
     try {
       window.tizen.application.getAppsContext(function (contexts) {
         for (var i = 0; i < contexts.length; i++) {
-          if (contexts[i].appId === HOME_VIEW || /^com\.samsung\.tv\.(homeupdateview|home\.mainhub|home\.apps|coba\.newhome|csfs|home|smarthub)/i.test(contexts[i].appId || '')) { done(true); return; }
+          if (isHomeAppId(contexts[i].appId)) { done(true); return; }
         }
         done(false);
       }, function () { done(null); });
@@ -827,6 +1009,7 @@ var TV = (function () {
   function watchBack(id) {
     stopWatch();
     if (!back.on || !id) return;
+    back.appId = id;
     back.ids = HUB_IDS[id] ? [HUB_IDS[id]] : [id];
     back.seen = false;
     back.away = false;
@@ -837,6 +1020,29 @@ var TV = (function () {
     back.wasUp = null;
     back.homeAsking = false;
     back.skipVis = false;
+    back.handoff = false;
+    back.confirmTimer = 0;
+
+    function confirmOrHandoff(retried) {
+      if (!back.timer || !document.hidden) return;
+      inspectForeground({ excludeHubId: back.ids[0] || '', excludeTizenId: back.appId || '', ignoreSpotify: false }, function (info) {
+        if (!back.timer || !document.hidden) return;
+        var nextApp = info && (info.visibleAppId || info.newlyRunningId || (!info.homeUp ? info.newExternalCtx : ''));
+        if (nextApp) {
+          watchBack(nextApp);
+          return;
+        }
+        if (!retried && info && info.homeUp === false) {
+          back.confirmTimer = setTimeout(function () {
+            back.confirmTimer = 0;
+            confirmOrHandoff(true);
+          }, 260);
+          return;
+        }
+        stopWatch();
+        comeBack();
+      });
+    }
 
     /*
      * One question, and the confirmation right behind it. A hidden page's timers are held to once a second (Chromium
@@ -847,18 +1053,18 @@ var TV = (function () {
      * back. Still two readings, so one stray "not visible" in the middle of a film doesn't bring it over.
      */
     function ask() {
-      if (!back.timer || back.asking || back.skipVis) return;
+      if (!back.timer || back.asking || back.skipVis || back.handoff) return;
       // It never showed (50 questions): the server is left alone. Smart Hub's view is still watched, if it can be.
       if (!back.seen && back.asks >= 50) { if (back.wasUp === null) stopWatch(); return; }
       back.asks++;
       back.asking = true;
       visible(back.ids, function (on) {
         back.asking = false;
-        if (!back.timer) return;
+        if (!back.timer || back.handoff) return;
         if (on === null) { back.skipVis = true; return; }   // the server doesn't know it: left alone
         if (on === true) { back.seen = true; back.gone = 0; return; }
         if (on === false && back.seen && document.hidden) {
-          if (++back.gone >= 2) { stopWatch(); comeBack(); return; }
+          if (++back.gone >= 2) { back.handoff = true; confirmOrHandoff(false); return; }
           ask();   // now, not next second: the window can be that short
         }
       });
@@ -868,12 +1074,13 @@ var TV = (function () {
       // Back here, or the app never came to the front (20 s): nothing to watch. Until then it may still be opening.
       if (!document.hidden) { if (back.away || ++back.waits > 50) stopWatch(); return; }
       back.away = true;
+      if (back.handoff) return;
       // Smart Hub going up says Home was pressed even when the server keeps calling the app visible, or never did.
       if (!back.homeAsking) {
         back.homeAsking = true;
         homeUp(function (up) {
           back.homeAsking = false;
-          if (!back.timer || up === null) return;
+          if (!back.timer || back.handoff || up === null) return;
           if (up === true && back.wasUp === false && document.hidden) { stopWatch(); comeBack(); return; }
           back.wasUp = up;   // only its start counts, so one already up when the app opened is left alone
         });
@@ -911,6 +1118,8 @@ var TV = (function () {
     askReturn: askReturn,
     stopReturn: stopReturn,
     comeBack: comeBack,
+    inspectForeground: inspectForeground,
+    snapshotRunning: snapshotRunning,
     watchApp: function (id) { if (back.on && id) watchBack(id); },
     isWatching: function () { return !!back.timer; },
     stopWatch: stopWatch,

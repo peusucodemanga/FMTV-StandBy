@@ -5,7 +5,7 @@ const path = require('node:path');
 const appDir = path.join(__dirname, 'atualizacao', 'app');
 
 const cfgXml = fs.readFileSync(path.join(appDir, 'config.xml'), 'utf8');
-assert(cfgXml.includes('version="4.0.4"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.4 with FreeMyTVio.Service');
+assert(cfgXml.includes('version="4.0.5"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.5 with FreeMyTVio.Service');
 const cfgJs = fs.readFileSync(path.join(appDir, 'config.js'), 'utf8');
 assert(cfgJs.includes('"city": "Aracaju, SE"') && cfgJs.includes('"latitude": "-10.9472"') && cfgJs.includes('"longitude": "-37.0731"') && cfgJs.includes('"standbyServer": "http://127.0.0.1:8765"'), 'Default city must be Aracaju, SE and server 127.0.0.1:8765');
 
@@ -30,7 +30,9 @@ assert(homeJs.includes('if(k===48){handleMiniSpotKey(48);return;}'), 'Key 0 must
 assert(homeJs.includes('var fav=shelf[n-1];'), 'Number keys 1-9 must map to favorite shelf positions by default');
 assert(css.includes('#saver.native-fs .clock {\n  position:absolute; z-index:20;') || css.includes('z-index:20; padding:2.4vh'), 'Standby clock must sit above wallpaper dimmer');
 assert(homeJs.includes('function saverBrightnessParts(b)') && homeJs.includes('Math.max(-80, Math.min(100'), 'Two-stage Standby brightness must keep clock bright until wallpaper hits 10%');
-assert(homeJs.includes('checkSelfHomeReturn()') && homeJs.includes("label: 'Abrir Hub antigo da Samsung'"), 'OS-mode Home lock must stay intact');
+assert(homeJs.includes('checkSelfHomeReturn()') && homeJs.includes('TV.inspectForeground') && homeJs.includes("label: 'Abrir Hub antigo da Samsung'"), 'OS-mode Home lock must inspect foreground before snapping back');
+const tvJs = fs.readFileSync(path.join(appDir, 'tv.js'), 'utf8');
+assert(tvJs.includes('inspectForeground: inspectForeground') && tvJs.includes('confirmOrHandoff') && tvJs.includes('snapshotRunning: snapshotRunning'), 'tv.js must distinguish external remote-button apps from Smart Hub');
 assert(homeJs.includes('closeNativeSpotifyOnTv') && !homeJs.includes('if (!window.StandbyMgr.spotifyTvAudio()) return;'), 'Speaker mode must always play on TV and close native Spotify app');
 
 const srv = fs.readFileSync(path.join(__dirname, 'standby-server.py'), 'utf8');

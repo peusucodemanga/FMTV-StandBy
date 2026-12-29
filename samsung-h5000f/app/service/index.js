@@ -971,7 +971,7 @@ function startService() {
     // GET routes
     if (req.method === 'GET') {
       if (p === '/api/health') {
-        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.4', dataDir: dataDir });
+        return sendJson(req, res, 200, { ok: true, onTv: true, version: '4.0.5', dataDir: dataDir });
       }
       if (p === '/api/manifest') {
         return sendJson(req, res, 200, buildManifest());
