@@ -1172,7 +1172,7 @@
   // MARK: - Pure Speaker Mode (Key 0 — Toggle TV Samsung speaker ON/OFF with 3-second banner)
   var speakerOn = false, spotAudioOn = false, speakerToastTimer = 0, speakerRetryTimer = 0;
   var musicBusy=false, musicProbe=false, musicEpoch=0, powerCountdown=0, powerDeadline=0;
-  var tvEventSrc = null, tvEventRetry = 0, spotCurrentSeq = 0, spotLastReportAt = 0;
+  var tvEventSrc = null, tvEventRetry = 0, spotCurrentSeq = 0, spotLastReportAt = 0, spotStallTimer = 0;
 
   function showSpeakerToast(text, isOn, durationMs) {
     var box = $('speakerToast'), txt = $('speakerToastTxt');
@@ -1192,14 +1192,42 @@
     if (!speakerOn) speakerOn = true;
     idleAt = Date.now(); powerOffSent = false; cancelPowerAlert();
     if (ecoOn) exitEcoMode();
+    clearTimeout(spotStallTimer);
+    spotStallTimer = 0;
     spotCurrentSeq = seq;
     var mySeq = seq;
     var seekSec = Math.max(0, (Number(positionMs) || 0) / 1000);
     var paused = !!wantPaused;
     var startedPlay = false;
+    var stallRecoveries = 0;
     spotLastReportAt = 0;
+    function clearStall() {
+      clearTimeout(spotStallTimer);
+      spotStallTimer = 0;
+    }
+    function armStallWatchdog() {
+      if (spotStallTimer || spotCurrentSeq !== mySeq || paused || document.hidden || a.paused) return;
+      spotStallTimer = setTimeout(function () {
+        spotStallTimer = 0;
+        if (spotCurrentSeq !== mySeq || document.hidden || a.paused) return;
+        if (a.readyState >= 3) return;
+        if (a.readyState >= 2) {
+          try { var p3 = a.play(); if (p3 && p3.catch) p3.catch(function () {}); } catch (e) {}
+          return;
+        }
+        if (stallRecoveries >= 2) return;
+        stallRecoveries++;
+        seekSec = Math.max(seekSec, a.currentTime || 0);
+        startedPlay = false;
+        try {
+          a.src = window.StandbyMgr.spotifyStreamUrl(mySeq) + '?r=' + Date.now();
+          a.load();
+          if (seekSec <= 0.8) tryStart();
+        } catch (e) {}
+      }, 6500);
+    }
     try {
-      a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = null;
+      a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = a.onwaiting = a.onstalled = null;
       a.pause();
       a.volume = typeof volume === 'number' ? Math.max(0, Math.min(1, volume)) : 1.0;
       a.src = window.StandbyMgr.spotifyStreamUrl(mySeq);
@@ -1218,31 +1246,44 @@
         }
         tryStart();
       };
-      a.oncanplay = tryStart;
+      a.oncanplay = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        clearStall();
+        tryStart();
+      };
+      a.onwaiting = a.onstalled = function () {
+        if (spotCurrentSeq !== mySeq) return;
+        armStallWatchdog();
+      };
       a.onplaying = function () {
         if (spotCurrentSeq !== mySeq) return;
+        clearStall();
         spotAudioOn = true; musicBusy = true;
         window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'playing', positionMs: Math.round((a.currentTime || 0) * 1000) });
       };
       a.onpause = function () {
         if (spotCurrentSeq !== mySeq) return;
+        clearStall();
         spotAudioOn = false;
       };
       a.ontimeupdate = function () {
         if (spotCurrentSeq !== mySeq || a.paused) return;
+        clearStall();
         var now = Date.now();
-        if (now - spotLastReportAt >= 2500) {
+        if (now - spotLastReportAt >= 4000) {
           spotLastReportAt = now;
           window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'timeupdate', positionMs: Math.round((a.currentTime || 0) * 1000) });
         }
       };
       a.onended = function () {
         if (spotCurrentSeq !== mySeq) return;
+        clearStall();
         spotAudioOn = false;
         window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'ended' });
       };
       a.onerror = function () {
         if (spotCurrentSeq !== mySeq) return;
+        clearStall();
         spotAudioOn = false;
         window.StandbyMgr.sendSpotifyPlayerEvent({ seq: mySeq, type: 'error' });
       };
@@ -1439,11 +1480,13 @@
   function stopSpotAudio() {
     clearTimeout(speakerRetryTimer);
     speakerRetryTimer = 0;
+    clearTimeout(spotStallTimer);
+    spotStallTimer = 0;
     spotAudioOn = false;
     var a = $('spotAudio');
     if (a) {
       try {
-        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = null;
+        a.onplaying = a.onpause = a.onerror = a.onended = a.ontimeupdate = a.onloadedmetadata = a.oncanplay = a.onwaiting = a.onstalled = null;
         a.pause();
         a.removeAttribute('src');
         a.load();
@@ -1571,9 +1614,18 @@
     bgRun++;
     var hb = $('homeBg');
     if (!hb) return;
-    var vids = hb.querySelectorAll('video');
-    for (var i = 0; i < vids.length; i++) {
-      try { vids[i].pause(); vids[i].removeAttribute('src'); vids[i].load(); } catch (e) {}
+    var slides = hb.querySelectorAll('.hb-slide');
+    for (var s = 0; s < slides.length; s++) {
+      setClass(slides[s], 'prep', false);
+      setClass(slides[s], 'top', false);
+      var vids = slides[s].querySelectorAll('video');
+      if (vids.length) {
+        for (var i = 0; i < vids.length; i++) {
+          try { vids[i].pause(); vids[i].removeAttribute('src'); vids[i].load(); } catch (e) {}
+        }
+        setClass(slides[s], 'on', false);
+        slides[s].innerHTML = '';
+      }
     }
   }
 
@@ -1600,6 +1652,8 @@
       var emptySlides = hb.querySelectorAll('.hb-slide');
       for (var es = 0; es < emptySlides.length; es++) {
         setClass(emptySlides[es], 'on', false);
+        setClass(emptySlides[es], 'top', false);
+        setClass(emptySlides[es], 'prep', false);
         clearSlideVideos(emptySlides[es]);
         emptySlides[es].innerHTML = '';
       }
@@ -1617,31 +1671,104 @@
     var runId=bgRun;
     var slides = hb.querySelectorAll('.hb-slide');
     if (slides.length < 2) return;
+    var bgFadeCleanup = 0;
+    var consecutiveFails = 0;
 
     function step() {
       if(runId!==bgRun)return;
       if (!homeBgRunning || document.hidden || saverOn || ambientOn || ecoOn) { stopHomeBg(); return; }
-      if(Prefs.liteUI() && Date.now()-lastInteraction<550 && hasClass(slides[homeBgFront],'on')){
+      if(Prefs.liteUI() && Date.now()-lastInteraction<550 && slideHasLiveContent(slides[homeBgFront])){
         homeBgTimer=setTimeout(step,650);return;
       }
       var item = list[homeBgIdx++ % list.length];
       var nextIdx = homeBgFront === 0 ? 1 : 0;
       var back = slides[nextIdx], front = slides[homeBgFront];
+      var wantCover = !!(SM && SM.wallpaperFit() === 'cover');
+      var myRun = runId;
+
+      // Zero black screen: if front is empty and next media is a video (or not yet instant), paint a downloaded image onto front FIRST!
+      if (!slideHasLiveContent(front)) {
+        var fb = pickFallbackMedia(list, SM);
+        if (fb && (item.kind === 'video' || (fb.src && fb.src.indexOf('data:') === 0 && fb.id !== item.id))) {
+          setClass(front, 'top', false);
+          setClass(front, 'prep', true);
+          clearSlideVideos(front);
+          fillSlide(front, fb, wantCover, function (ok) {
+            if (!ok || !homeBgRunning || myRun !== bgRun) {
+              setClass(front, 'prep', false);
+              return;
+            }
+            if (!slideHasLiveContent(back)) {
+              applyHomeBgTheme();
+              void front.offsetWidth;
+              setClass(front, 'prep', false);
+              setClass(front, 'on', true);
+            } else {
+              setClass(front, 'prep', false);
+            }
+          });
+        }
+      }
+
+      clearTimeout(bgFadeCleanup);
+      bgFadeCleanup = 0;
+      setClass(front, 'top', false);
+      setClass(back, 'on', false);
+      setClass(back, 'top', false);
+      setClass(back, 'prep', true);
       clearSlideVideos(back);
-      fillSlide(back, item, SM && SM.wallpaperFit() === 'cover');
-      applyHomeBgTheme();
-      setTimeout(function () {
-        if(!homeBgRunning || runId!==bgRun)return;
+
+      fillSlide(back, item, wantCover, function (ok) {
+        if (!homeBgRunning || myRun !== bgRun) return;
+        if (!ok) {
+          setClass(back, 'prep', false);
+          setClass(back, 'top', false);
+          setClass(back, 'on', false);
+          clearSlideVideos(back);
+          back.innerHTML = '';
+          consecutiveFails++;
+          if (list.length > 1 && consecutiveFails < list.length) {
+            homeBgTimer = setTimeout(step, 120);
+          } else if (!slideHasLiveContent(front)) {
+            var fb2 = pickFallbackMedia(list, SM);
+            if (fb2) {
+              setClass(front, 'prep', true);
+              fillSlide(front, fb2, wantCover, function (fbOk) {
+                if (!fbOk || !homeBgRunning || myRun !== bgRun) { setClass(front, 'prep', false); return; }
+                applyHomeBgTheme();
+                void front.offsetWidth;
+                setClass(front, 'prep', false);
+                setClass(front, 'on', true);
+              });
+            }
+          }
+          return;
+        }
+        consecutiveFails = 0;
+        applyHomeBgTheme();
+        setClass(back, 'top', true);
+        void back.offsetWidth;
+        setClass(back, 'prep', false);
         setClass(back, 'on', true);
-        setClass(front, 'on', false);
         var oldS = front;
         homeBgFront = nextIdx;
-        setTimeout(function(){if(runId===bgRun && oldS && !hasClass(oldS,'on')){clearSlideVideos(oldS);oldS.innerHTML='';}},1100);
-      }, 80);
-      var wait = (item.kind === 'video' || item.kind === 'gif')
-        ? (SM && SM.mediaDurationMs() ? SM.mediaDurationMs() : 180000)
-        : (SM ? SM.wallpaperIntervalMs() : 30000);
-      if (list.length > 1 && wait > 0) homeBgTimer = setTimeout(step, wait);
+        bgFadeCleanup = setTimeout(function () {
+          bgFadeCleanup = 0;
+          if (myRun !== bgRun) return;
+          setClass(back, 'top', false);
+          if (oldS && oldS !== slides[homeBgFront]) {
+            setClass(oldS, 'on', false);
+            setClass(oldS, 'top', false);
+            setClass(oldS, 'prep', false);
+            clearSlideVideos(oldS);
+            oldS.innerHTML = '';
+          }
+        }, 1380);
+        var wait = (item.kind === 'video' || item.kind === 'gif')
+          ? (SM && SM.mediaDurationMs() ? SM.mediaDurationMs() : 180000)
+          : (SM ? SM.wallpaperIntervalMs() : 30000);
+        if (list.length > 1 && wait > 0) homeBgTimer = setTimeout(step, wait);
+      });
     }
     step();
   }
@@ -2060,10 +2187,46 @@
     return localPicks.slice(0, 24).map(function (p) { return { custom: false, kind: 'image', backdrop: p.backdrop, title: p.title, app: p.app, source: 'local' }; });
   }
 
-  function fillSlide(slideEl, p, wantCover) {
+  function slideHasLiveContent(slideEl) {
+    if (!slideEl || !hasClass(slideEl, 'on')) return false;
+    var img = slideEl.querySelector('img.main');
+    if (img && img.complete && img.naturalWidth > 0) return true;
+    var vid = slideEl.querySelector('video.main');
+    if (vid && vid.getAttribute('src') && vid.readyState >= 2 && vid.videoWidth > 0) return true;
+    return false;
+  }
+
+  function pickFallbackMedia(list, SM) {
+    if (SM && SM.fallbackImage) {
+      var fb = SM.fallbackImage();
+      if (fb && (fb.src || (SM.isOnline && SM.isOnline() && fb.remoteUrl))) {
+        return { id: fb.id || 'fb', custom: true, kind: 'image', src: fb.src || fb.remoteUrl, title: '' };
+      }
+    }
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (it && it.kind !== 'video' && (it.src || it.backdrop)) return it;
+      }
+    }
+    return null;
+  }
+
+  function fillSlide(slideEl, p, wantCover, onReady) {
     slideEl.innerHTML = '';
-    if (!p) return;
-    var url = p.src ? p.src : Data.image(p.backdrop, 'original');
+    var settled = false, readyTimer = 0;
+    function finish(ok) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(readyTimer);
+      if (onReady) onReady(!!ok);
+    }
+    if (!p) { finish(false); return; }
+    var url = p.src ? p.src : (p.backdrop ? Data.image(p.backdrop, 'original') : '');
+    if (!url) { finish(false); return; }
+
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+
     if (p.kind === 'video') {
       var vid = document.createElement('video');
       vid.className = 'main';
@@ -2071,8 +2234,32 @@
       vid.autoplay = true;
       vid.loop = true;
       vid.playsInline = true;
+      vid.preload = 'auto';
       vid.setAttribute('muted', '');
       vid.setAttribute('playsinline', '');
+      var frameArmed = false;
+      function checkVideoFrame() {
+        if (settled || frameArmed) return;
+        if (vid.parentNode !== slideEl) { finish(false); return; }
+        if (vid.readyState >= 2 && vid.videoWidth > 0) {
+          frameArmed = true;
+          raf(function () {
+            raf(function () {
+              if (vid.parentNode !== slideEl) { finish(false); return; }
+              finish(true);
+            });
+          });
+        }
+      }
+      vid.onloadeddata = checkVideoFrame;
+      vid.oncanplay = checkVideoFrame;
+      vid.onplaying = checkVideoFrame;
+      vid.ontimeupdate = checkVideoFrame;
+      vid.onerror = function () { finish(false); };
+      readyTimer = setTimeout(function () {
+        if (vid.parentNode === slideEl && vid.readyState >= 2 && vid.videoWidth > 0) finish(true);
+        else finish(false);
+      }, 7500);
       vid.src = url;
       slideEl.appendChild(vid);
       try { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
@@ -2090,16 +2277,36 @@
       img.className = 'main';
       img.alt = '';
       try { img.decoding = 'async'; } catch (e) {}
-      if (bgCanvas) {
-        img.onload = function () {
+      function paintImgReady() {
+        if (settled) return;
+        if (img.parentNode !== slideEl || !img.naturalWidth) { finish(false); return; }
+        if (bgCanvas) {
           try {
             var ctx = bgCanvas.getContext('2d');
             if (ctx) ctx.drawImage(img, 0, 0, 64, 36);
           } catch (e) {}
+        }
+        var donePaint = function () {
+          raf(function () {
+            if (img.parentNode !== slideEl) { finish(false); return; }
+            finish(true);
+          });
         };
+        if (p.kind !== 'gif' && typeof img.decode === 'function') {
+          try { img.decode().then(donePaint, donePaint); } catch (e) { donePaint(); }
+        } else {
+          donePaint();
+        }
       }
+      img.onload = paintImgReady;
+      img.onerror = function () { finish(false); };
+      readyTimer = setTimeout(function () {
+        if (img.parentNode === slideEl && img.complete && img.naturalWidth > 0) paintImgReady();
+        else finish(false);
+      }, 5500);
       img.src = url;
       slideEl.appendChild(img);
+      if (img.complete && img.naturalWidth > 0) paintImgReady();
     }
   }
 
@@ -2153,43 +2360,116 @@
     startClockSecTicker();
     var front = a;
     var currentPos = -1;
+    var saverToken = 0;
+    var saverFadeCleanup = 0;
+    var consecutiveFails = 0;
 
     function showAt(idx, manual) {
       if (!saverOn) return;
       clearTimeout(saverTimer);
       saverTimer = 0;
+      clearTimeout(saverFadeCleanup);
+      saverFadeCleanup = 0;
+      var myToken = ++saverToken;
       var len = photos.length;
       if (len) currentPos = ((idx % len) + len) % len;
       saverIndex = len ? ((currentPos + 1) % len) : 0;
       var p = len ? photos[currentPos] : null;
       var back = front === a ? b : a;
       var delay = photoInterval;
+      var wantCover = !!(SM && SM.fitMode() === 'cover');
+      tickSaverClock(clock);
       if (p) {
-        clearSlideVideos(back);
-        fillSlide(back, p, SM && SM.fitMode() === 'cover');
-        clock.children[2].textContent = p.custom ? (p.title || '') : I18N.name(p.title || '');
-        saverPick = p.custom ? null : p;
-        var target = (!p.custom && Prefs.saverWatch()) ? pickTarget(p) : null;
-        hint.textContent = target ? trf('Press OK to watch on {app} · any other button to close', {app: I18N.name(target.app.title)}) : '';
         if (p.kind === 'video' || p.kind === 'gif') delay = mediaDuration;
-        setTimeout(function () {
-          if (!saverOn) return;
+        if (manual && len > 1) showSaverHud((currentPos + 1) + ' / ' + len);
+
+        // Zero black screen: if opening Standby onto a video (e.g. Arcanine) or slow media, show a downloaded image immediately underneath!
+        if (!slideHasLiveContent(front)) {
+          var fb = pickFallbackMedia(photos, SM);
+          if (fb && (p.kind === 'video' || (fb.src && fb.src.indexOf('data:') === 0 && fb.src !== p.src))) {
+            setClass(front, 'top', false);
+            setClass(front, 'prep', true);
+            clearSlideVideos(front);
+            fillSlide(front, fb, wantCover, function (fbOk) {
+              if (!fbOk || !saverOn || myToken !== saverToken) {
+                setClass(front, 'prep', false);
+                return;
+              }
+              if (!slideHasLiveContent(back)) {
+                void front.offsetWidth;
+                setClass(front, 'prep', false);
+                setClass(front, 'on', true);
+              } else {
+                setClass(front, 'prep', false);
+              }
+            });
+          }
+        }
+
+        setClass(front, 'top', false);
+        setClass(back, 'on', false);
+        setClass(back, 'top', false);
+        setClass(back, 'prep', true);
+        clearSlideVideos(back);
+
+        fillSlide(back, p, wantCover, function (ok) {
+          if (!saverOn || myToken !== saverToken) return;
+          if (!ok) {
+            setClass(back, 'prep', false);
+            setClass(back, 'top', false);
+            setClass(back, 'on', false);
+            clearSlideVideos(back);
+            back.innerHTML = '';
+            consecutiveFails++;
+            if (len > 1 && consecutiveFails < len) {
+              saverTimer = setTimeout(function () { showAt(currentPos + 1, false); }, 120);
+            } else if (!slideHasLiveContent(front)) {
+              var fb2 = pickFallbackMedia(photos, SM);
+              if (fb2) {
+                setClass(front, 'prep', true);
+                fillSlide(front, fb2, wantCover, function (fbOk2) {
+                  if (!fbOk2 || !saverOn || myToken !== saverToken) { setClass(front, 'prep', false); return; }
+                  void front.offsetWidth;
+                  setClass(front, 'prep', false);
+                  setClass(front, 'on', true);
+                });
+              }
+            }
+            return;
+          }
+          consecutiveFails = 0;
+          clock.children[2].textContent = p.custom ? (p.title || '') : I18N.name(p.title || '');
+          saverPick = p.custom ? null : p;
+          var target = (!p.custom && Prefs.saverWatch()) ? pickTarget(p) : null;
+          hint.textContent = target ? trf('Press OK to watch on {app} · any other button to close', {app: I18N.name(target.app.title)}) : '';
+          setClass(back, 'top', true);
+          void back.offsetWidth;
+          setClass(back, 'prep', false);
           setClass(back, 'on', true);
-          setClass(front, 'on', false);
           var oldSlide = front;
           front = back;
-          setTimeout(function () { clearSlideVideos(oldSlide); if (oldSlide && !hasClass(oldSlide, 'on')) oldSlide.innerHTML = ''; }, 1100);
-        }, 80);
-        if (manual && len > 1) showSaverHud((currentPos + 1) + ' / ' + len);
-      }
-      tickSaverClock(clock);
-      if (delay > 0 && len > 1) {
-        saverTimer = setTimeout(function () { showAt(currentPos + 1, false); }, delay);
+          saverFadeCleanup = setTimeout(function () {
+            saverFadeCleanup = 0;
+            if (!saverOn || myToken !== saverToken) return;
+            setClass(back, 'top', false);
+            if (oldSlide && oldSlide !== front) {
+              setClass(oldSlide, 'on', false);
+              setClass(oldSlide, 'top', false);
+              setClass(oldSlide, 'prep', false);
+              clearSlideVideos(oldSlide);
+              oldSlide.innerHTML = '';
+            }
+          }, 1380);
+          if (delay > 0 && len > 1) {
+            saverTimer = setTimeout(function () { showAt(currentPos + 1, false); }, delay);
+          }
+        });
       }
     }
 
     saverStepFn = function (dir) {
       if (!photos.length) return;
+      consecutiveFails = 0;
       showAt(currentPos + (dir < 0 ? -1 : 1), true);
     };
     showAt(saverIndex, false);

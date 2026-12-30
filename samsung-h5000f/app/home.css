@@ -837,15 +837,20 @@ body.rtl { font-family: 'Inter', 'Noto Sans Arabic', 'SamsungOne', 'Segoe UI', T
 }
 #saver.native-fs .saver-hud.show, #ambient.native-fs .saver-hud.show { opacity:1; }
 #saver.native-fs .slide {
-  position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; visibility:hidden; background:#000;
+  position:absolute; left:0; top:0; width:100%; height:100%; z-index:1; opacity:0; visibility:hidden; background:#000;
   -webkit-backface-visibility:hidden; backface-visibility:hidden;
-  -webkit-transition:opacity .85s ease, visibility 0s .85s !important;
-  transition:opacity .85s ease, visibility 0s .85s !important;
+  -webkit-transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 1.25s !important;
+  transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 1.25s !important;
 }
+#saver.native-fs .slide.prep {
+  z-index:0; opacity:0.002; visibility:visible;
+  -webkit-transition:none !important; transition:none !important;
+}
+#saver.native-fs .slide.top { z-index:2; }
 #saver.native-fs .slide.on {
   opacity:1; visibility:visible;
-  -webkit-transition:opacity .85s ease, visibility 0s 0s !important;
-  transition:opacity .85s ease, visibility 0s 0s !important;
+  -webkit-transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 0s !important;
+  transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 0s !important;
 }
 #saver.native-fs .slide .blurbg {
   position:absolute; left:-4%; top:-4%; width:108%; height:108%; opacity:.42; pointer-events:none;
@@ -1000,15 +1005,20 @@ body.night #homeBg { background:#000000; }
 #homeBg.on { display:block; }
 #homeBg:not(.has-media) .hb-veil { opacity:0; }
 #homeBg .hb-slide {
-  position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; visibility:hidden;
+  position:absolute; left:0; top:0; width:100%; height:100%; z-index:1; opacity:0; visibility:hidden;
   -webkit-backface-visibility:hidden; backface-visibility:hidden;
-  -webkit-transition:opacity .95s ease, visibility 0s .95s !important;
-  transition:opacity .95s ease, visibility 0s .95s !important;
+  -webkit-transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 1.25s !important;
+  transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 1.25s !important;
 }
+#homeBg .hb-slide.prep {
+  z-index:0; opacity:0.002; visibility:visible;
+  -webkit-transition:none !important; transition:none !important;
+}
+#homeBg .hb-slide.top { z-index:2; }
 #homeBg .hb-slide.on {
   opacity:1; visibility:visible;
-  -webkit-transition:opacity .95s ease, visibility 0s 0s !important;
-  transition:opacity .95s ease, visibility 0s 0s !important;
+  -webkit-transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 0s !important;
+  transition:opacity 1.25s cubic-bezier(.22,1,.36,1), visibility 0s 0s !important;
 }
 #homeBg .hb-slide .blurbg {
   position:absolute; left:-4%; top:-4%; width:108%; height:108%; opacity:.42; pointer-events:none;
@@ -1019,7 +1029,7 @@ body.night #homeBg { background:#000000; }
 #homeBg.fit-cover .hb-slide .blurbg { display:none; }
 #homeBg.fit-cover .hb-slide .main { object-fit:cover; }
 #homeBg .hb-veil {
-  position:absolute; left:0; top:0; width:100%; height:100%; z-index:2;
+  position:absolute; left:0; top:0; width:100%; height:100%; z-index:4;
   background:linear-gradient(180deg, rgba(248,249,252,.54) 0%, rgba(244,246,251,.34) 48%, rgba(238,241,248,.58) 100%);
   -webkit-transition:background .8s ease !important; transition:background .8s ease !important;
 }

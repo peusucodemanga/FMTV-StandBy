@@ -93,6 +93,8 @@ function parseSpotifyUri(uri) {
   return { type: m[1], base62: m[2], hex: hex, gid: Buffer.from(hex, 'hex'), uri: m[0] };
 }
 
+var apiAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 6 });
+
 function httpsReq(method, fullUrl, headers, bodyBuf, timeoutMs) {
   return new Promise(function (resolve, reject) {
     var u = urlMod.parse(fullUrl);
@@ -102,6 +104,7 @@ function httpsReq(method, fullUrl, headers, bodyBuf, timeoutMs) {
       port: u.port || 443,
       path: u.path,
       family: 4, // Critical on Tizen Node 16 to avoid IPv6 AAAA DNS hang
+      agent: apiAgent,
       headers: Object.assign({ 'User-Agent': USER_AGENT }, headers || {})
     };
     if (bodyBuf) opts.headers['Content-Length'] = bodyBuf.length;

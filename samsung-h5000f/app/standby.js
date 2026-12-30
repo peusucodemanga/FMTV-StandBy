@@ -198,7 +198,52 @@ window.StandbyMgr = (function () {
   var sendAt=0,sendFails=0,readAt=0,readFails=0,waiters=[],statusText='',readEpoch=0;
   var MEDIA_CAP=36*1024*1024, staged=Object.create(null), galleryGeneration=0;
   try{backupPending=localStorage.getItem(NEED_BACKUP)==='1';}catch(e){}
-  function delay(failures){return Math.min(300000,15000*Math.pow(2,Math.min(5,failures-1)));}
+  function delay(failures){
+    if(isLocalTvUrl(serverUrl)) return Math.min(6000, 750*Math.pow(2,Math.min(3,failures-1)));
+    return Math.min(300000,15000*Math.pow(2,Math.min(5,failures-1)));
+  }
+  var bootFallbackItem = null;
+  function saveBootFallbackToDB(entry) {
+    openDB(function (db) {
+      if (!db || !entry) return;
+      try {
+        var tx = db.transaction(STORE_NAME, 'readwrite');
+        var store = tx.objectStore(STORE_NAME);
+        store.clear();
+        store.put({
+          id: entry.id, name: entry.name, kind: 'image',
+          mime: entry.mime || 'image/jpeg', dataUrl: entry.src || '',
+          remoteUrl: entry.remoteUrl || '', size: entry.size || 0, order: 0
+        });
+      } catch (e) {}
+    });
+  }
+  function cacheBootFallback(list){
+    if(!list || !list.length) return;
+    var pick = null;
+    for(var i=0;i<list.length;i++){
+      if(list[i].kind==='image' && list[i].id===prefs.wallpaperPin && list[i].size>0 && list[i].size<=6000000){ pick=list[i]; break; }
+    }
+    if(!pick){
+      for(var j=0;j<list.length;j++){
+        if(list[j].kind==='image' && list[j].size>0 && list[j].size<=2600000){ pick=list[j]; break; }
+      }
+    }
+    if(!pick){
+      for(var k=0;k<list.length;k++){
+        if(list[k].kind==='image' && list[k].size>0 && list[k].size<=6000000){
+          if(!pick || list[k].size < pick.size) pick=list[k];
+        }
+      }
+    }
+    if(!pick || !pick.remoteUrl) return;
+    if(bootFallbackItem && bootFallbackItem.id===pick.id && bootFallbackItem.size===pick.size && bootFallbackItem.src) return;
+    fetchDataUrl(pick.remoteUrl, pick.size, function(src){
+      if(!src) return;
+      bootFallbackItem = { id: pick.id, name: pick.name, kind: 'image', mime: pick.mime || 'image/jpeg', src: src, remoteUrl: pick.remoteUrl, size: pick.size };
+      saveBootFallbackToDB(bootFallbackItem);
+    });
+  }
   function setBackupFlag(on){
     backupPending=on;
     try{if(on)localStorage.setItem(NEED_BACKUP,'1');else localStorage.removeItem(NEED_BACKUP);}catch(e){}
@@ -305,6 +350,9 @@ window.StandbyMgr = (function () {
           items = rows.map(function (r) {
             return { id: r.id, name: r.name || 'Mídia', kind: r.kind || 'image', mime: r.mime || 'image/jpeg', src: r.dataUrl || '', remoteUrl: r.remoteUrl || '', size: r.size || 0 };
           });
+          for (var bi = 0; bi < items.length; bi++) {
+            if (items[bi].kind === 'image' && items[bi].src) { bootFallbackItem = items[bi]; break; }
+          }
           notify();
           if (done) done();
         };
@@ -457,7 +505,11 @@ window.StandbyMgr = (function () {
           : (streamed ? (result.length-streamed)+' em cache · '+streamed+' via PC' : 'Galeria sincronizada · '+result.length+' mídia(s)');
         end(true, msg, redraw);
       }
-      if(onTvLocal){complete(different);return;}
+      if(onTvLocal){
+        complete(different);
+        cacheBootFallback(result);
+        return;
+      }
       if(!different&&!queue.length){complete(false);return;}
       var pending=0,cursor=0,failed=0,committing=false;
       function pump(){
@@ -517,8 +569,12 @@ window.StandbyMgr = (function () {
   }
 
   if (isLocalTvUrl(serverUrl)) {
-    ensureTvService(function () {
-      setTimeout(function () { loadFromDB(function () { sync(true); }); }, 700);
+    // Load instant IndexedDB fallback image FIRST (0ms, zero black screen on cold TV boot!), then wake service & sync!
+    loadFromDB(function () {
+      ensureTvService(function () {
+        setTimeout(function () { sync(true); }, 550);
+        setTimeout(function () { if (!online) sync(true); }, 1800);
+      });
     });
   } else {
     loadFromDB(function () { sync(false); });
@@ -579,6 +635,14 @@ window.StandbyMgr = (function () {
       } catch (e) { if (done) done(false, bridgeInfo); }
     },
     photos: activeMedia,
+    fallbackImage: function () {
+      if (bootFallbackItem && bootFallbackItem.src) return bootFallbackItem;
+      var list = activeMedia();
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].kind === 'image' && (list[i].src || list[i].remoteUrl)) return list[i];
+      }
+      return null;
+    },
     uploadedCount: function () { return items.length; },
     homeMode: function () { return prefs.homeMode; },
     setHomeMode: function (m) { if (/^(standby|picks|both)$/.test(m)) { prefs.homeMode = m; savePrefs(); } },

@@ -14,6 +14,7 @@ var pb = require('./proto');
 
 var MAX_VOL = 65535;
 var SPOTIFY_HEADER_LEN = 167; // 0xa7 bytes custom Spotify header before standard OggS
+var cdnAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 6 });
 
 function detectMask() {
   try {
@@ -93,10 +94,42 @@ function SpotifySpeaker(dataDir, opts) {
   this.posMs = 0;
   this.posTs = Date.now();
   this._loadGen = 0;
+  this._prewarmed = null; // { uri, meta, fileId, fileFormat, aesKey, cdnUrl, oggLen, at }
 
   this._loadCreds();
+  this._cleanAllCaches();
 }
 SpotifySpeaker.prototype = Object.create(EventEmitter.prototype);
+
+SpotifySpeaker.prototype._cleanAllCaches = function () {
+  try {
+    if (!fs.existsSync(this.dataDir)) return;
+    var list = fs.readdirSync(this.dataDir);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].indexOf('.spot-cache-') === 0) {
+        try { fs.unlinkSync(path.join(this.dataDir, list[i])); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+};
+
+SpotifySpeaker.prototype._disposeStream = function (cs) {
+  if (!cs) return;
+  cs.aborted = true;
+  if (cs.retryTimer) { clearTimeout(cs.retryTimer); cs.retryTimer = 0; }
+  if (cs.bgReq) { try { cs.bgReq.destroy(); } catch (e) {} cs.bgReq = null; }
+  if (typeof cs.cacheFd === 'number' && cs.cacheFd >= 0) {
+    try { fs.closeSync(cs.cacheFd); } catch (e) {}
+    cs.cacheFd = -1;
+  }
+  if (cs.cacheEmitter) {
+    try { cs.cacheEmitter.emit('done'); cs.cacheEmitter.removeAllListeners(); } catch (e) {}
+  }
+  if (cs.cachePath) {
+    var cp = cs.cachePath;
+    setTimeout(function () { try { fs.unlinkSync(cp); } catch (e) {} }, 1500);
+  }
+};
 
 SpotifySpeaker.prototype._loadCreds = function () {
   try {
@@ -259,7 +292,10 @@ SpotifySpeaker.prototype.stop = function () {
     try { sp.putInactive(cid).catch(function () {}); } catch (e) {}
   }
   this.connectionId = '';
+  this._disposeStream(this.currentStream);
   this.currentStream = null;
+  this._prewarmed = null;
+  this._cleanAllCaches();
   if (this.dealer) { try { this.dealer.close(); } catch (e) {} this.dealer = null; }
   if (this.ap) { try { this.ap.close(); } catch (e) {} this.ap = null; }
   this.sp = null;
@@ -596,6 +632,7 @@ SpotifySpeaker.prototype._onDealerMessage = function (msg) {
         this.isPlaying = false;
         this.isPaused = false;
         this._loadGen++;
+        this._disposeStream(this.currentStream);
         this.currentStream = null;
         this._emitUi({ type: 'stop' });
         this._emitUi({ type: 'state', state: this.getState() });
@@ -905,6 +942,197 @@ SpotifySpeaker.prototype._handlePlay = function (cmd) {
   });
 };
 
+SpotifySpeaker.prototype._resolveTrackAudio = function (parsed) {
+  var self = this;
+  return this.sp.getTrackOrEpisodeMetadata(parsed).then(function (meta) {
+    // Prefer OGG_VORBIS_320(2) -> OGG_VORBIS_160(1) -> OGG_VORBIS_96(0)
+    var file = null;
+    var pref = [2, 1, 0];
+    for (var i = 0; i < pref.length && !file; i++) {
+      for (var j = 0; j < meta.files.length; j++) {
+        if (meta.files[j].format === pref[i]) { file = meta.files[j]; break; }
+      }
+    }
+    if (!file) throw new Error('No Ogg Vorbis audio file available');
+    return self.ap.requestAudioKey(meta.gid, file.fileId).then(function (aesKey) {
+      return self.sp.resolveStorage(file.fileId, file.format).then(function (cdnUrl) {
+        return core.httpsReq('GET', cdnUrl, { Range: 'bytes=0-0' }, null, 10000).then(function (hr) {
+          var cr = hr.headers['content-range'] || '';
+          var m = /\/(\d+)$/.exec(cr);
+          var rawLen = m ? parseInt(m[1], 10) : parseInt(hr.headers['content-length'] || '0', 10);
+          var oggLen = Math.max(0, rawLen - SPOTIFY_HEADER_LEN);
+          return {
+            uri: parsed.uri,
+            meta: meta,
+            fileId: file.fileId,
+            fileFormat: file.format,
+            aesKey: aesKey,
+            cdnUrl: cdnUrl,
+            oggLen: oggLen,
+            at: Date.now()
+          };
+        });
+      });
+    });
+  });
+};
+
+SpotifySpeaker.prototype._peekNextTrackItem = function () {
+  if (this.queueTracks.length > 0) return this.queueTracks[0];
+  if (!this.tracks.length || this.shuffling) return null;
+  var ni = this.trackIdx + 1;
+  if (ni >= this.tracks.length) ni = this.repeatingContext ? 0 : -1;
+  return ni >= 0 ? this.tracks[ni] : null;
+};
+
+SpotifySpeaker.prototype._prewarmNextTrack = function () {
+  var self = this;
+  if (!this.enabled || !this.sp || !this.ap) return;
+  var nextItem = this._peekNextTrackItem();
+  if (!nextItem || !nextItem.uri) return;
+  if (this._prewarmed && this._prewarmed.uri === nextItem.uri && (Date.now() - this._prewarmed.at) < 600000) return;
+  var parsed = core.parseSpotifyUri(nextItem.uri);
+  if (!parsed) return;
+  this._resolveTrackAudio(parsed).then(function (info) {
+    if (self.enabled) self._prewarmed = info;
+  }).catch(function () {});
+};
+
+SpotifySpeaker.prototype._startTrackCache = function (cs) {
+  var self = this;
+  if (!cs || cs.aborted || !cs.oggLen || !isSafePublicHttpsUrl(cs.cdnUrl)) return;
+  try { fs.mkdirSync(this.dataDir, { recursive: true }); } catch (e) {}
+  cs.cachePath = path.join(this.dataDir, '.spot-cache-' + cs.seq + '.ogg');
+  cs.cacheEmitter = new EventEmitter();
+  cs.cacheEmitter.setMaxListeners(24);
+  cs.cachedBytes = 0;
+  cs.cacheDone = false;
+  cs.cacheFailed = false;
+  cs.retries = 0;
+  try {
+    cs.cacheFd = fs.openSync(cs.cachePath, 'w');
+  } catch (e) {
+    cs.cachePath = '';
+    cs.cacheFd = -1;
+    cs.cacheFailed = true;
+    return;
+  }
+
+  function pumpDownload() {
+    if (cs.aborted || cs.cacheDone || cs.cachedBytes >= cs.oggLen) {
+      if (!cs.aborted && cs.cachedBytes >= cs.oggLen) {
+        cs.cacheDone = true;
+        if (cs.cacheFd >= 0) { try { fs.closeSync(cs.cacheFd); } catch (e) {} cs.cacheFd = -1; }
+        cs.cacheEmitter.emit('done');
+        self._prewarmNextTrack();
+      }
+      return;
+    }
+    if (!isSafePublicHttpsUrl(cs.cdnUrl)) {
+      cs.cacheFailed = true;
+      cs.cacheEmitter.emit('error');
+      return;
+    }
+    var rawStart = cs.cachedBytes + SPOTIFY_HEADER_LEN;
+    var rawEnd = cs.oggLen - 1 + SPOTIFY_HEADER_LEN;
+    var u = urlMod.parse(cs.cdnUrl);
+    var req = https.request({
+      method: 'GET',
+      hostname: u.hostname,
+      port: u.port || 443,
+      path: u.path,
+      family: 4,
+      agent: cdnAgent,
+      headers: {
+        'User-Agent': core.USER_AGENT,
+        'Range': 'bytes=' + rawStart + '-' + rawEnd
+      }
+    }, function (upRes) {
+      if (cs.aborted) { upRes.resume(); return; }
+      if (upRes.statusCode !== 200 && upRes.statusCode !== 206) {
+        upRes.resume();
+        var code = upRes.statusCode;
+        if ((code === 403 || code === 404 || code === 410) && cs.retries < 3 && self.sp && cs.fileId) {
+          cs.retries++;
+          self.sp.resolveStorage(cs.fileId, cs.fileFormat).then(function (newUrl) {
+            if (!cs.aborted) { cs.cdnUrl = newUrl; pumpDownload(); }
+          }).catch(function () { retryLater(); });
+          return;
+        }
+        retryLater();
+        return;
+      }
+      var decipher = core.makeAudioDecipherAt(cs.aesKey, rawStart);
+      upRes.on('data', function (chunk) {
+        if (cs.aborted || cs.cacheFd < 0) { upRes.destroy(); return; }
+        try {
+          var plain = decipher.update(chunk);
+          if (plain.length) {
+            var remaining = cs.oggLen - cs.cachedBytes;
+            if (plain.length > remaining) plain = plain.slice(0, remaining);
+            if (plain.length) {
+              fs.writeSync(cs.cacheFd, plain, 0, plain.length, cs.cachedBytes);
+              cs.cachedBytes += plain.length;
+              cs.cacheEmitter.emit('progress');
+            }
+          }
+        } catch (e) {
+          upRes.destroy();
+          retryLater();
+        }
+      });
+      upRes.on('end', function () {
+        if (cs.aborted) return;
+        try {
+          var tail = decipher.final();
+          if (tail.length && cs.cacheFd >= 0 && cs.cachedBytes < cs.oggLen) {
+            var rem2 = cs.oggLen - cs.cachedBytes;
+            if (tail.length > rem2) tail = tail.slice(0, rem2);
+            fs.writeSync(cs.cacheFd, tail, 0, tail.length, cs.cachedBytes);
+            cs.cachedBytes += tail.length;
+            cs.cacheEmitter.emit('progress');
+          }
+        } catch (e) {}
+        if (cs.cachedBytes >= cs.oggLen) {
+          cs.cacheDone = true;
+          if (cs.cacheFd >= 0) { try { fs.closeSync(cs.cacheFd); } catch (e) {} cs.cacheFd = -1; }
+          cs.cacheEmitter.emit('done');
+          self._prewarmNextTrack();
+        } else {
+          retryLater();
+        }
+      });
+      upRes.on('error', function () {
+        if (!cs.aborted) retryLater();
+      });
+    });
+    cs.bgReq = req;
+    req.setTimeout(20000, function () { req.destroy(new Error('cache CDN timeout')); });
+    req.on('error', function () {
+      if (!cs.aborted) retryLater();
+    });
+    req.end();
+  }
+
+  function retryLater() {
+    if (cs.aborted || cs.cacheDone) return;
+    if (cs.retries >= 6) {
+      cs.cacheFailed = true;
+      if (cs.cacheFd >= 0) { try { fs.closeSync(cs.cacheFd); } catch (e) {} cs.cacheFd = -1; }
+      cs.cacheEmitter.emit('error');
+      return;
+    }
+    var delay = Math.min(4000, 450 * Math.pow(2, cs.retries++));
+    clearTimeout(cs.retryTimer);
+    cs.retryTimer = setTimeout(function () {
+      cs.retryTimer = 0;
+      pumpDownload();
+    }, delay);
+  }
+
+  pumpDownload();
+};
+
 SpotifySpeaker.prototype._loadTrack = function (trackItem, startPosMs, paused) {
   var self = this;
   var parsed = core.parseSpotifyUri(trackItem && trackItem.uri);
@@ -917,61 +1145,61 @@ SpotifySpeaker.prototype._loadTrack = function (trackItem, startPosMs, paused) {
   this.posMs = Math.max(0, Number(startPosMs) || 0);
   this.posTs = Date.now();
 
-  return this.sp.getTrackOrEpisodeMetadata(parsed).then(function (meta) {
+  var resolvedPromise;
+  if (this._prewarmed && this._prewarmed.uri === parsed.uri && (Date.now() - this._prewarmed.at) < 600000) {
+    var cachedInfo = this._prewarmed;
+    this._prewarmed = null;
+    resolvedPromise = Promise.resolve(cachedInfo);
+  } else {
+    resolvedPromise = this._resolveTrackAudio(parsed);
+  }
+
+  return resolvedPromise.then(function (info) {
     if (gen !== self._loadGen) return null;
-    // Prefer OGG_VORBIS_320(2) -> OGG_VORBIS_160(1) -> OGG_VORBIS_96(0)
-    var file = null;
-    var pref = [2, 1, 0];
-    for (var i = 0; i < pref.length && !file; i++) {
-      for (var j = 0; j < meta.files.length; j++) {
-        if (meta.files[j].format === pref[i]) { file = meta.files[j]; break; }
-      }
-    }
-    if (!file) throw new Error('No Ogg Vorbis audio file available');
-    return self.ap.requestAudioKey(meta.gid, file.fileId).then(function (aesKey) {
-      if (gen !== self._loadGen) return null;
-      return self.sp.resolveStorage(file.fileId, file.format).then(function (cdnUrl) {
-        if (gen !== self._loadGen) return null;
-        return core.httpsReq('GET', cdnUrl, { Range: 'bytes=0-0' }, null, 10000).then(function (hr) {
-          if (gen !== self._loadGen) return null;
-          var cr = hr.headers['content-range'] || '';
-          var m = /\/(\d+)$/.exec(cr);
-          var rawLen = m ? parseInt(m[1], 10) : parseInt(hr.headers['content-length'] || '0', 10);
-          var oggLen = Math.max(0, rawLen - SPOTIFY_HEADER_LEN);
-          var seq = ++self.streamSeq;
-          self.currentStream = {
-            seq: seq,
-            uri: parsed.uri,
-            uid: trackItem.uid || '',
-            rawMeta: trackItem.metadata || {},
-            provider: trackItem.provider || 'context',
-            meta: meta,
-            fileId: file.fileId,
-            fileFormat: file.format,
-            aesKey: aesKey,
-            cdnUrl: cdnUrl,
-            oggLen: oggLen,
-            playbackId: crypto.randomBytes(16).toString('hex')
-          };
-          self._autoPaused = false;
-          self.isBuffering = false;
-          self.isPlaying = true;
-          self.isPaused = !!paused;
-          self.posMs = meta.durationMs > 0 ? Math.min(meta.durationMs, Math.max(0, Number(startPosMs) || 0)) : Math.max(0, Number(startPosMs) || 0);
-          self.posTs = Date.now();
-          self._emitUi({
-            type: 'load',
-            seq: seq,
-            url: '/api/spotify/stream/' + seq + '.ogg',
-            positionMs: self.posMs,
-            paused: self.isPaused,
-            volume: self.volume / MAX_VOL,
-            state: self.getState()
-          });
-          return self._pushState(4);
-        });
-      });
+    var seq = ++self.streamSeq;
+    self._disposeStream(self.currentStream);
+    var cs = {
+      seq: seq,
+      uri: parsed.uri,
+      uid: trackItem.uid || '',
+      rawMeta: trackItem.metadata || {},
+      provider: trackItem.provider || 'context',
+      meta: info.meta,
+      fileId: info.fileId,
+      fileFormat: info.fileFormat,
+      aesKey: info.aesKey,
+      cdnUrl: info.cdnUrl,
+      oggLen: info.oggLen,
+      playbackId: crypto.randomBytes(16).toString('hex'),
+      aborted: false,
+      cachePath: '',
+      cacheFd: -1,
+      cachedBytes: 0,
+      cacheDone: false,
+      cacheFailed: false,
+      cacheEmitter: null,
+      bgReq: null,
+      retryTimer: 0
+    };
+    self.currentStream = cs;
+    // Start progressive decrypted local flash cache immediately (eliminates Wi-Fi stutters!)
+    self._startTrackCache(cs);
+    self._autoPaused = false;
+    self.isBuffering = false;
+    self.isPlaying = true;
+    self.isPaused = !!paused;
+    self.posMs = info.meta.durationMs > 0 ? Math.min(info.meta.durationMs, Math.max(0, Number(startPosMs) || 0)) : Math.max(0, Number(startPosMs) || 0);
+    self.posTs = Date.now();
+    self._emitUi({
+      type: 'load',
+      seq: seq,
+      url: '/api/spotify/stream/' + seq + '.ogg',
+      positionMs: self.posMs,
+      paused: self.isPaused,
+      volume: self.volume / MAX_VOL,
+      state: self.getState()
     });
+    return self._pushState(4);
   }).catch(function (err) {
     if (gen === self._loadGen) {
       self.lastError = err ? err.message : 'load failed';
@@ -1189,6 +1417,88 @@ SpotifySpeaker.prototype.serveOggStream = function (req, res, seq, corsHeaders) 
     statusCode = 206;
   }
 
+  var outHdr = Object.assign({
+    'Content-Type': 'audio/ogg',
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(end - start + 1),
+    'Cache-Control': 'no-store'
+  }, hdrBase);
+  if (statusCode === 206) outHdr['Content-Range'] = 'bytes ' + start + '-' + end + '/' + total;
+
+  // FAST PATH A: Entire requested Range is ALREADY in TV local flash cache -> 0 ms network latency!
+  if (cs.cachePath && !cs.cacheFailed && end < cs.cachedBytes) {
+    res.writeHead(statusCode, outHdr);
+    var rs = fs.createReadStream(cs.cachePath, { start: start, end: end, highWaterMark: 65536 });
+    rs.on('error', function () { if (!res.writableEnded) res.end(); });
+    req.on('close', function () { try { rs.destroy(); } catch (e) {} });
+    rs.pipe(res);
+    return;
+  }
+
+  // FAST PATH B: Progressive local flash cache stream (sequential playback while downloading!)
+  if (cs.cachePath && !cs.cacheFailed && cs.cacheEmitter && start <= cs.cachedBytes + 65536) {
+    res.writeHead(statusCode, outHdr);
+    var pos = start;
+    var rfd = -1;
+    var closed = false;
+    var waitingDrain = false;
+    var chunkBuf = Buffer.allocUnsafe(65536);
+
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      if (cs.cacheEmitter) {
+        cs.cacheEmitter.removeListener('progress', pumpLocal);
+        cs.cacheEmitter.removeListener('done', pumpLocal);
+        cs.cacheEmitter.removeListener('error', onCacheErr);
+      }
+      if (rfd >= 0) { try { fs.closeSync(rfd); } catch (e) {} rfd = -1; }
+    }
+
+    function onCacheErr() {
+      cleanup();
+      if (!res.writableEnded) res.end();
+    }
+
+    function pumpLocal() {
+      if (closed || waitingDrain || res.writableEnded) return;
+      if (rfd < 0) {
+        try { rfd = fs.openSync(cs.cachePath, 'r'); }
+        catch (e) { if (cs.cacheDone || cs.cacheFailed || cs.aborted) onCacheErr(); return; }
+      }
+      while (!closed && !waitingDrain && pos <= end) {
+        var avail = Math.min(end + 1, cs.cachedBytes) - pos;
+        if (avail <= 0) break;
+        var toRead = Math.min(chunkBuf.length, avail);
+        var n = 0;
+        try { n = fs.readSync(rfd, chunkBuf, 0, toRead, pos); } catch (e) { onCacheErr(); return; }
+        if (n <= 0) break;
+        pos += n;
+        var slice = Buffer.from(chunkBuf.slice(0, n));
+        if (!res.write(slice)) {
+          waitingDrain = true;
+          res.once('drain', function () { waitingDrain = false; pumpLocal(); });
+          return;
+        }
+      }
+      if (pos > end) {
+        cleanup();
+        if (!res.writableEnded) res.end();
+      } else if (cs.aborted || cs.cacheFailed || (cs.cacheDone && pos >= cs.cachedBytes)) {
+        cleanup();
+        if (!res.writableEnded) res.end();
+      }
+    }
+
+    cs.cacheEmitter.on('progress', pumpLocal);
+    cs.cacheEmitter.on('done', pumpLocal);
+    cs.cacheEmitter.on('error', onCacheErr);
+    req.on('close', cleanup);
+    pumpLocal();
+    return;
+  }
+
+  // PATH C: Far seek-ahead (e.g., Chromium probing end-of-file for duration or seeking ahead) via keepAlive CDN agent
   var rawStart = start + SPOTIFY_HEADER_LEN;
   var rawEnd = end + SPOTIFY_HEADER_LEN;
   var u = urlMod.parse(cs.cdnUrl);
@@ -1198,6 +1508,7 @@ SpotifySpeaker.prototype.serveOggStream = function (req, res, seq, corsHeaders) 
     port: u.port || 443,
     path: u.path,
     family: 4,
+    agent: cdnAgent,
     headers: {
       'User-Agent': core.USER_AGENT,
       'Range': 'bytes=' + rawStart + '-' + rawEnd
@@ -1209,13 +1520,6 @@ SpotifySpeaker.prototype.serveOggStream = function (req, res, seq, corsHeaders) 
       upRes.resume();
       return;
     }
-    var outHdr = Object.assign({
-      'Content-Type': 'audio/ogg',
-      'Accept-Ranges': 'bytes',
-      'Content-Length': String(end - start + 1),
-      'Cache-Control': 'no-store'
-    }, hdrBase);
-    if (statusCode === 206) outHdr['Content-Range'] = 'bytes ' + start + '-' + end + '/' + total;
     res.writeHead(statusCode, outHdr);
 
     var decipher = core.makeAudioDecipherAt(cs.aesKey, rawStart);

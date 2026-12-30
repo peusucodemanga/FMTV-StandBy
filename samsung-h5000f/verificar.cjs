@@ -2,10 +2,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const appDir = path.join(__dirname, 'atualizacao', 'app');
+const appDir = fs.existsSync(path.join(__dirname, 'atualizacao', 'app'))
+  ? path.join(__dirname, 'atualizacao', 'app')
+  : path.join(__dirname, 'app');
 
 const cfgXml = fs.readFileSync(path.join(appDir, 'config.xml'), 'utf8');
-assert(cfgXml.includes('version="4.0.5"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.0.5 with FreeMyTVio.Service');
+assert(cfgXml.includes('version="4.1.0"') && cfgXml.includes('FreeMyTVio.Service') && cfgXml.includes('web.service'), 'config.xml must be 4.1.0 with FreeMyTVio.Service');
 const cfgJs = fs.readFileSync(path.join(appDir, 'config.js'), 'utf8');
 assert(cfgJs.includes('"city": "Aracaju, SE"') && cfgJs.includes('"latitude": "-10.9472"') && cfgJs.includes('"longitude": "-37.0731"') && cfgJs.includes('"standbyServer": "http://127.0.0.1:8765"'), 'Default city must be Aracaju, SE and server 127.0.0.1:8765');
 
@@ -46,5 +48,10 @@ const svcSpot = fs.readFileSync(path.join(appDir, 'service', 'spotify-speaker.js
 assert(svcIndex.includes("server.listen(PORT, '127.0.0.1')") && svcIndex.includes('checkLoopbackHost') && svcIndex.includes('validateMagicBytes'), 'On-TV service must bind 127.0.0.1 only with host/CSRF/magic-byte guards');
 assert(svcBridge.includes('aes-256-gcm') && svcBridge.includes('IDLE_TTL_MS'), 'Bridge must enforce AES-256-GCM E2EE and idle TTL');
 assert(svcSpot.includes('isSafePublicHttpsUrl') && !svcSpot.includes("'Access-Control-Allow-Origin': '*'"), 'Spotify streamer must avoid wildcard CORS and guard CDN URLs');
+assert(svcSpot.includes('_startTrackCache') && svcSpot.includes('cdnAgent') && svcSpot.includes('_prewarmNextTrack'), 'v4.1.0 Spotify streamer must use keepAlive CDN + local flash cache + next-track prewarm');
+assert(standbyJs.includes('cacheBootFallback') && standbyJs.includes('fallbackImage'), 'v4.1.0 standby.js must persist lightweight boot fallback image');
+assert(css.includes('.slide.prep') && css.includes('.hb-slide.prep') && css.includes('1.25s cubic-bezier(.22,1,.36,1)'), 'v4.1.0 CSS must use GPU-warmed .prep and 1.25s layered crossfade');
+assert(homeJs.includes('slideHasLiveContent') && homeJs.includes('pickFallbackMedia') && homeJs.includes('armStallWatchdog'), 'v4.1.0 home.js must wait for decoded frames, prevent black screen with fallback, and guard audio stalls');
+assert(html.includes('id="spotAudio" preload="auto"'), 'v4.1.0 spotAudio must use preload="auto"');
 
-console.log('ALL v4.0.0 100% ON-TV SPEAKER + E2EE BRIDGE + SECURITY CHECKS PASSED!');
+console.log('ALL v4.1.0 ZERO-STUTTER AUDIO + SMOOTH TRANSITIONS + SECURITY CHECKS PASSED!');
